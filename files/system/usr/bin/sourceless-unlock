@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # /usr/bin/sourceless-unlock
-# Offline root support gate protected by a daily UTC rolling authorization key
+# Offline root support gate protected by a per-device 1-hour rolling HMAC unlock key
 
 # 1. Enforce root execution via sudo
 if [ "$EUID" -ne 0 ]; then
@@ -8,11 +8,6 @@ if [ "$EUID" -ne 0 ]; then
     echo "    Please run: sudo sourceless-unlock"
     exit 1
 fi
-
-# 2. Compute today's 8-character rolling authorization key using UTC date
-CURRENT_DATE=$(date -u +%Y-%m-%d)
-SECRET_SALT="SourcelessSecretSalt2026"
-GENERATED_KEY=$(echo -n "${CURRENT_DATE}-${SECRET_SALT}" | sha256sum | head -c 8)
 
 echo "=================================================="
 echo "         SourceLess OS // SUPPORT GATE            "
@@ -22,25 +17,24 @@ echo "seal and voids the system warranty immediately."
 echo "=================================================="
 echo ""
 
-# 3. Prompt technician for the authorization key and validate input
-read -s -p "Enter Today's Support Authorization Key: " USER_KEY
+# 2. Prompt technician for the per-device 1-hour authorization key and validate via root helper
+read -r -s -p "Enter Device 1-Hour Unlock Key (from Fleet Console): " USER_KEY
 echo ""
 
-if [ "$USER_KEY" != "$GENERATED_KEY" ]; then
-    sleep 3
+printf '%s\n' "$USER_KEY" | /usr/bin/sourceless-unlock-verify
+VERIFY_RC=$?
+unset USER_KEY
+
+if [ "$VERIFY_RC" -eq 2 ]; then
+    echo "[-] Device unlock secret is not yet synchronized with the Fleet Console."
+    echo "    Connect the device to the network and allow one telemetry heartbeat to complete."
+    exit 2
+elif [ "$VERIFY_RC" -ne 0 ]; then
     echo "[-] Invalid Authorization Key. Access Denied."
-    logger -t "sourceless-security" -p user.err "FAILED SUPPORT UNLOCK ATTEMPT - Wrong Dynamic Key"
     exit 1
 fi
 
 echo "[+] Access Granted. Initiating Support Session..."
-logger -t "sourceless-security" -p user.warn "SUPPORT SESSION ACTIVATED VIA ROLLING KEY"
 
-# 4. Create persistent tamper seal flag reported to the telemetry daemon and Control Center
-mkdir -p /etc/sourceless
-chmod 755 /etc/sourceless
-touch /etc/sourceless/.tamper_detected
-chmod 644 /etc/sourceless/.tamper_detected
-
-# 5. Drop into an interactive root shell
+# 3. Drop into an interactive root shell
 exec /usr/bin/bash

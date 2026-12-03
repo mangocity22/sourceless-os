@@ -6,6 +6,9 @@ CERT_DIR="/etc/sourceless/certs"
 CLIENT_KEY="$CERT_DIR/client.key"
 CLIENT_CERT="$CERT_DIR/client.crt"
 TOKEN_FILE="$CERT_DIR/client.token"
+UNLOCK_KEY_FILE="$CERT_DIR/unlock.key"
+UNLOCK_VER_FILE="$CERT_DIR/unlock.version"
+UNLOCK_USED_FLAG="$CERT_DIR/.unlock_used"
 HWID_FILE="/etc/sourceless/enrolled_hwid"
 TAMPER_FLAG="/etc/sourceless/.tamper_detected"
 
@@ -20,6 +23,21 @@ SUBMIT_URL=$(echo "$S_B64" | base64 -d)
 mkdir -p "$CERT_DIR" /etc/sourceless
 chmod 755 /etc/sourceless
 chmod 700 "$CERT_DIR"
+
+persist_unlock_secret() {
+    local secret="$1"
+    local ver="$2"
+    [ -n "$secret" ] || return 0
+    [ -n "$ver" ] || ver="1"
+    mkdir -p "$CERT_DIR"
+    chmod 700 "$CERT_DIR"
+    (
+        umask 077
+        printf '%s' "$secret" > "${UNLOCK_KEY_FILE}.tmp" && chmod 600 "${UNLOCK_KEY_FILE}.tmp" && mv -f "${UNLOCK_KEY_FILE}.tmp" "$UNLOCK_KEY_FILE"
+        printf '%s' "$ver" > "${UNLOCK_VER_FILE}.tmp" && chmod 600 "${UNLOCK_VER_FILE}.tmp" && mv -f "${UNLOCK_VER_FILE}.tmp" "$UNLOCK_VER_FILE"
+    )
+    rm -f "$UNLOCK_USED_FLAG"
+}
 
 # 1. Automatic wheel membership revocation for all standard users UID >= 1000
 for u in $(awk -F: '$3 >= 1000 && $1 != "nobody" && $1 != "liveuser" && $1 != "sourceless-setup" {print $1}' /etc/passwd); do
@@ -57,6 +75,9 @@ while [ ! -f "$CLIENT_CERT" ] || [ ! -f "$TOKEN_FILE" ]; do
     if [ -n "$CERT_DATA" ] && [[ "$CERT_DATA" == *"BEGIN CERTIFICATE"* ]] && [ -n "$TOKEN_DATA" ]; then
         echo "$CERT_DATA" > "$CLIENT_CERT" && chmod 600 "$CLIENT_CERT"
         echo "$TOKEN_DATA" > "$TOKEN_FILE" && chmod 600 "$TOKEN_FILE"
+        UNLOCK_SECRET_DATA=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret', ''))" 2>/dev/null)
+        UNLOCK_VER_DATA=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret_version', 0))" 2>/dev/null)
+        persist_unlock_secret "$UNLOCK_SECRET_DATA" "$UNLOCK_VER_DATA"
         rm -f /tmp/client.csr
         break
     fi
@@ -156,6 +177,16 @@ try:
 except Exception:
     pass
 
+unlock_key_version = 0
+try:
+    ver_raw = read_txt("/etc/sourceless/certs/unlock.version", "0")
+    unlock_key_version = int(ver_raw) if ver_raw else 0
+except Exception:
+    unlock_key_version = 0
+if not os.path.isfile("/etc/sourceless/certs/unlock.key"):
+    unlock_key_version = 0
+unlock_used = os.path.exists("/etc/sourceless/certs/.unlock_used")
+
 print(json.dumps({
     "hwid": hwid,
     "hostname": hostname,
@@ -169,6 +200,8 @@ print(json.dumps({
     "ram_percent": ram_percent,
     "disk_percent": disk_percent,
     "uptime": uptime_str,
+    "unlock_key_version": unlock_key_version,
+    "unlock_used": unlock_used,
 }))
 PYEOF
 )
@@ -180,6 +213,11 @@ PYEOF
         -d "$REPORT_JSON")
 
     CMD=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('command', 'none'))" 2>/dev/null)
+    NEW_UNLOCK_SECRET=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret', ''))" 2>/dev/null)
+    NEW_UNLOCK_VER=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret_version', 0))" 2>/dev/null)
+    if [ -n "$NEW_UNLOCK_SECRET" ]; then
+        persist_unlock_secret "$NEW_UNLOCK_SECRET" "$NEW_UNLOCK_VER"
+    fi
 
     # --- PROCESS COMMANDS ---
     if [ "$CMD" = "clear_tamper" ]; then

@@ -96,6 +96,7 @@ chmod +x /etc/grub.d/40_custom_sourceless 2>/dev/null || true
 chmod 0440 /etc/sudoers.d/sourceless-lockdown 2>/dev/null || true
 chmod 0644 /etc/polkit-1/rules.d/10-sourceless-security.rules 2>/dev/null || true
 
+chmod 755 /usr/bin/sourceless-unlock /usr/bin/sourceless-unlock-verify 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-emergency-terminal 2>/dev/null || true
 chmod 644 /usr/share/applications/sourceless-emergency-terminal.desktop 2>/dev/null || true
 

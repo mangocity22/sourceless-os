@@ -1,6 +1,6 @@
-# Allow the offline support unlock gate for the legacy sourceless user and OOBE-created standard users
-sourceless ALL=(root) NOPASSWD: /usr/bin/sourceless-unlock
-%users ALL=(root) NOPASSWD: /usr/bin/sourceless-unlock
+# Allow the offline support unlock gate and emergency terminal validator for sourceless and OOBE-created users
+sourceless ALL=(root) NOPASSWD: /usr/bin/sourceless-unlock, /usr/bin/sourceless-unlock-verify
+%users ALL=(root) NOPASSWD: /usr/bin/sourceless-unlock, /usr/bin/sourceless-unlock-verify
 
 # Allow SourceLess Control Center to trigger OS update checks and channel changes
 sourceless ALL=(root) NOPASSWD: /usr/bin/sourceless-os-updater
