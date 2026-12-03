@@ -12,6 +12,8 @@ CACHE_DIR="/var/cache/sourceless-update"
 STATE_JSON="${STATE_DIR}/state.json"
 INSTALLED_FILE="${STATE_DIR}/installed_digest"
 PENDING_FILE="${STATE_DIR}/pending"
+BLOCKED_FILE="${STATE_DIR}/blocked_digest"
+VERIFY_FILE="${STATE_DIR}/pending_verify.json"
 STAGING_DIR="${CACHE_DIR}/staged-rootfs"
 STAGING_TMP="${CACHE_DIR}/staged-rootfs.tmp"
 LOCK_FILE="/run/sourceless-os-updater.lock"
@@ -273,6 +275,18 @@ cmd_check_and_stage() {
         exit 0
     fi
 
+    if [ "$force_update" -eq 0 ] && [ -f "$BLOCKED_FILE" ]; then
+        local blocked_digest=""
+        blocked_digest="$(tr -d '\r\n' < "$BLOCKED_FILE" 2>/dev/null || true)"
+        if [ -n "$blocked_digest" ] && [ "$remote_digest" = "$blocked_digest" ]; then
+            log_msg "Skipping previously rolled-back build (${remote_digest:0:19}) until a newer image is published."
+            write_state "rolled_back" "Update automatically rolled back" \
+                "Build ${remote_digest:0:19} failed boot verification and was skipped. Waiting for next verified release." 100 ""
+            exit 0
+        fi
+        rm -f "$BLOCKED_FILE"
+    fi
+
     if [ "$force_update" -eq 0 ] && [ "${AUTO_STAGE}" != "true" ]; then
         log_msg "Update available (${remote_digest:0:19})."
         write_state "available" "SourceLess OS update available" \
@@ -382,11 +396,17 @@ cmd_apply_on_shutdown() {
         plymouth system-update --progress=10 2>/dev/null || true
     fi
 
+    local prev_digest=""
+    [ -f "$INSTALLED_FILE" ] && prev_digest="$(tr -d '\r\n' < "$INSTALLED_FILE" 2>/dev/null || true)"
+    local created_snap=""
+
     # Create Btrfs pre-update rollback snapshot and retain at most 2 previous snapshots
     if command -v btrfs >/dev/null 2>&1 && findmnt -n -o FSTYPE / 2>/dev/null | grep -qw btrfs; then
         mkdir -p /.snapshots
         local snap_name="pre-update-$(date -u +%Y%m%d-%H%M%S)"
-        btrfs subvolume snapshot -r / "/.snapshots/${snap_name}" >/dev/null 2>&1 || true
+        if btrfs subvolume snapshot -r / "/.snapshots/${snap_name}" >/dev/null 2>&1; then
+            created_snap="$snap_name"
+        fi
         ls -1dt /.snapshots/pre-update-* 2>/dev/null | tail -n +3 | while read -r old_snap; do
             btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
         done
@@ -477,6 +497,25 @@ cmd_apply_on_shutdown() {
     new_ver="$(get_version)"
     write_state "up_to_date" "You're up to date" \
         "Updated cleanly to SourceLess OS (${new_ver}) on ${UPDATE_CHANNEL} channel." 100 ""
+    if [ -n "$created_snap" ]; then
+        python3 - "$VERIFY_FILE" "$created_snap" "$prev_digest" "$pending_digest" "$UPDATE_CHANNEL" << 'PYEOF'
+import json, os, sys
+path, snap, prev_dig, new_dig, channel = sys.argv[1:6]
+data = {
+    "snapshot": snap,
+    "prev_digest": prev_dig,
+    "new_digest": new_dig,
+    "attempts": 0,
+    "max_attempts": 2,
+    "channel": channel,
+}
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2)
+os.replace(tmp, path)
+os.chmod(path, 0o644)
+PYEOF
+    fi
     restorecon -RF /var/lib/sourceless-update 2>/dev/null || true
 
     if command -v plymouth >/dev/null 2>&1; then

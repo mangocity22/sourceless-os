@@ -104,7 +104,7 @@ chown root:users /etc/sourceless 2>/dev/null || true
 chmod 775 /etc/sourceless 2>/dev/null || true
 
 chmod 755 /usr/bin/sourceless-autoupdate 2>/dev/null || true
-chmod 755 /usr/bin/sourceless-os-updater 2>/dev/null || true
+chmod 755 /usr/bin/sourceless-os-updater /usr/bin/sourceless-boot-health 2>/dev/null || true
 date -u +%s > /usr/lib/sourceless-build-epoch
 date -u +%Y.%m.%d-%H%M > /usr/lib/sourceless-version
 chmod 644 /usr/lib/sourceless-build-epoch /usr/lib/sourceless-version /etc/sourceless/update.conf /etc/sourceless/cosign.pub 2>/dev/null || true

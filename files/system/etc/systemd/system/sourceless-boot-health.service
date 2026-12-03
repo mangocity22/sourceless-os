@@ -1,0 +1,15 @@
+[Unit]
+Description=SourceLess OS Post-Update Boot Healthcheck and Automatic Btrfs Rollback
+After=multi-user.target graphical.target network-online.target sddm.service sourceless-client.service
+ConditionPathExists=/var/lib/sourceless-update/pending_verify.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sourceless-boot-health
+TimeoutStartSec=300
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
+WantedBy=graphical.target

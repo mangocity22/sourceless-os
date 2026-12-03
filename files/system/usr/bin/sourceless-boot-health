@@ -1,0 +1,188 @@
+#!/usr/bin/bash
+# /usr/bin/sourceless-boot-health
+# Post-update health verification and automatic Btrfs rollback on boot failure
+set -uo pipefail
+
+if grep -qw "rd.live.image" /proc/cmdline 2>/dev/null; then
+    exit 0
+fi
+
+STATE_DIR="/var/lib/sourceless-update"
+VERIFY_FILE="${STATE_DIR}/pending_verify.json"
+BLOCKED_FILE="${STATE_DIR}/blocked_digest"
+INSTALLED_FILE="${STATE_DIR}/installed_digest"
+STATE_JSON="${STATE_DIR}/state.json"
+CONF_FILE="/etc/sourceless/update.conf"
+VERSION_FILE="/usr/lib/sourceless-version"
+
+[ -f "$VERIFY_FILE" ] || exit 0
+
+log_msg() {
+    echo "[SourceLess BootHealth] $*"
+}
+
+UPDATE_CHANNEL="stable"
+if [ -f "$CONF_FILE" ]; then
+    # shellcheck disable=SC1090
+    source "$CONF_FILE" 2>/dev/null || true
+fi
+
+META=$(python3 - "$VERIFY_FILE" << 'PYEOF'
+import json, os, sys
+
+path = sys.argv[1]
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception:
+    sys.exit(1)
+
+attempts = int(data.get("attempts", 0)) + 1
+max_attempts = max(1, int(data.get("max_attempts", 2)))
+data["attempts"] = attempts
+
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2)
+os.replace(tmp, path)
+os.chmod(path, 0o644)
+
+print(f"{data.get('snapshot', '')}|{data.get('prev_digest', '')}|{data.get('new_digest', '')}|{attempts}|{max_attempts}|{data.get('channel', 'stable')}")
+PYEOF
+) || exit 0
+
+sync
+
+IFS='|' read -r SNAPSHOT PREV_DIGEST NEW_DIGEST ATTEMPTS MAX_ATTEMPTS SNAP_CHANNEL <<< "$META"
+UPDATE_CHANNEL="${SNAP_CHANNEL:-$UPDATE_CHANNEL}"
+
+check_core_services() {
+    systemctl is-active --quiet sddm.service &&
+        systemctl is-active --quiet NetworkManager.service &&
+        systemctl is-active --quiet sourceless-client.service
+}
+
+if [ "${ATTEMPTS:-1}" -le "${MAX_ATTEMPTS:-2}" ]; then
+    for _ in $(seq 1 30); do
+        if check_core_services; then
+            rm -f "$VERIFY_FILE"
+            if [ -f "$BLOCKED_FILE" ]; then
+                cur_blocked="$(tr -d '\r\n' < "$BLOCKED_FILE" 2>/dev/null || true)"
+                [ -n "$NEW_DIGEST" ] && [ "$cur_blocked" != "$NEW_DIGEST" ] && rm -f "$BLOCKED_FILE" || true
+            fi
+            log_msg "Verified healthy boot after update (${NEW_DIGEST:0:19}, attempt ${ATTEMPTS}/${MAX_ATTEMPTS})."
+            exit 0
+        fi
+        sleep 3
+    done
+fi
+
+if [ "${ATTEMPTS:-1}" -lt "${MAX_ATTEMPTS:-2}" ]; then
+    log_msg "WARN: Core services failed to stabilize on attempt ${ATTEMPTS}/${MAX_ATTEMPTS}; rebooting to retry..."
+    systemctl reboot || true
+    exit 0
+fi
+
+SNAP_PATH="/.snapshots/${SNAPSHOT}"
+if [ -z "$SNAPSHOT" ] || [ ! -x "${SNAP_PATH}/usr/lib/systemd/systemd" ]; then
+    log_msg "ERROR: Rollback snapshot '${SNAP_PATH}' missing or invalid; clearing pending verification."
+    rm -f "$VERIFY_FILE"
+    exit 1
+fi
+
+log_msg "CRITICAL: Core services failed after ${ATTEMPTS} boot attempt(s). Rolling back from ${SNAP_PATH}..."
+
+if command -v plymouth >/dev/null 2>&1; then
+    plymouth display-message --text="SourceLess OS update healthcheck failed. Rolling back automatically..." 2>/dev/null || true
+fi
+
+[ -x /usr/bin/rsync ] || exit 1
+usr_rc=0
+rsync -aHA --delete "${SNAP_PATH}/usr/" /usr/ || usr_rc=$?
+if [ "$usr_rc" -ne 0 ] && [ "$usr_rc" -ne 23 ] && [ "$usr_rc" -ne 24 ]; then
+    log_msg "ERROR: rsync rollback of /usr failed with code ${usr_rc}"
+    exit "$usr_rc"
+fi
+
+rsync -aHA \
+    --exclude='/passwd*' \
+    --exclude='/shadow*' \
+    --exclude='/group*' \
+    --exclude='/gshadow*' \
+    --exclude='/subuid*' \
+    --exclude='/subgid*' \
+    --exclude='/fstab' \
+    --exclude='/crypttab' \
+    --exclude='/machine-id' \
+    --exclude='/hostname' \
+    --exclude='/localtime' \
+    --exclude='/locale.conf' \
+    --exclude='/vconsole.conf' \
+    --exclude='/NetworkManager/system-connections/**' \
+    --exclude='/sourceless/certs/**' \
+    --exclude='/sourceless/enrolled_hwid' \
+    --exclude='/sourceless/.oobe_completed' \
+    --exclude='/sourceless/.tamper_detected' \
+    --exclude='/sourceless/update.conf' \
+    --exclude='/sddm.conf.d/99-*' \
+    --exclude='/sudoers.d/99-liveuser' \
+    --exclude='/ssh/ssh_host_*' \
+    "${SNAP_PATH}/etc/" /etc/ || true
+
+for kver_dir in /usr/lib/modules/*; do
+    [ -d "$kver_dir" ] && [ -f "$kver_dir/vmlinuz" ] || continue
+    kver="$(basename "$kver_dir")"
+    mkdir -p /boot
+    cp -f "$kver_dir/vmlinuz" "/boot/vmlinuz-${kver}" 2>/dev/null || true
+    [ -f "$kver_dir/initramfs.img" ] && cp -f "$kver_dir/initramfs.img" "/boot/initramfs-${kver}.img" 2>/dev/null || true
+done
+
+if [ -x /etc/grub.d/09_sourceless_bls ]; then
+    /etc/grub.d/09_sourceless_bls >/dev/null 2>&1 || true
+fi
+if command -v grub2-mkconfig >/dev/null 2>&1; then
+    grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1 || true
+    [ -d /boot/efi/EFI/fedora ] && grub2-mkconfig -o /boot/efi/EFI/fedora/grub.cfg >/dev/null 2>&1 || true
+fi
+
+fc="/etc/selinux/targeted/contexts/files/file_contexts"
+if [ -f "$fc" ] && command -v setfiles >/dev/null 2>&1; then
+    setfiles -F -e /boot/efi "$fc" /usr /etc /boot /var/lib/sddm /var/roothome >/dev/null 2>&1 || true
+fi
+
+if [ -n "$PREV_DIGEST" ]; then
+    printf '%s\n' "$PREV_DIGEST" > "$INSTALLED_FILE"
+else
+    rm -f "$INSTALLED_FILE"
+fi
+[ -n "$NEW_DIGEST" ] && printf '%s\n' "$NEW_DIGEST" > "$BLOCKED_FILE"
+rm -f "$VERIFY_FILE"
+
+CUR_VER="2026.11"
+[ -f "$VERSION_FILE" ] && CUR_VER="$(tr -d '\r\n' < "$VERSION_FILE")"
+
+python3 - "$STATE_JSON" "$UPDATE_CHANNEL" "$CUR_VER" "$NEW_DIGEST" << 'PYEOF'
+import datetime, json, os, sys
+path, channel, cur_ver, blocked_ver = sys.argv[1:5]
+data = {
+    "status": "rolled_back",
+    "headline": "Update automatically rolled back",
+    "detail": f"Post-update boot healthcheck failed for {blocked_ver[:19]}. Restored previous working snapshot ({cur_ver}) and blocked faulty build.",
+    "progress": 100,
+    "channel": channel,
+    "current_version": cur_ver,
+    "available_version": "",
+    "pending_restart": False,
+    "last_checked": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+}
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2)
+os.replace(tmp, path)
+os.chmod(path, 0o644)
+PYEOF
+
+restorecon -RF "$STATE_DIR" 2>/dev/null || true
+sync
+log_msg "Rollback complete. Rebooting into restored snapshot..."
+systemctl reboot || true
