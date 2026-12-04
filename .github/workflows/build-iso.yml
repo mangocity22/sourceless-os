@@ -22,7 +22,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 1. Check runner disk space and prune stale container layers only when usage exceeds 70%
       - name: Check Runner Disk Space
