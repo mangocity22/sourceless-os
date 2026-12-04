@@ -1,0 +1,11 @@
+[Event/startkde]
+Action=Sound
+Sound=/usr/share/sounds/sourceless/startup.wav
+
+[Event/exitkde]
+Action=Sound
+Sound=/usr/share/sounds/sourceless/logout.wav
+
+[Event/notification]
+Action=Sound|Popup
+Sound=/usr/share/sounds/sourceless/notification.wav

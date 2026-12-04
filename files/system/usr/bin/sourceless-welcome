@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""SourceLess OS Welcome Center.
+
+Branded glassmorphic 5-slide onboarding tour replacing stock KDE plasma-welcome.
+Supports --autostart to run automatically once per user on first login or v2 upgrade.
+"""
+
+import math
+import os
+import socket
+import subprocess
+import sys
+
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QRadialGradient,
+)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+CONF_DIR = os.path.join(os.path.expanduser("~"), ".config", "sourceless")
+CONF_PATH = os.path.join(CONF_DIR, "welcome.conf")
+LOGO_PATHS = [
+    "/usr/share/icons/hicolor/scalable/apps/sourceless-logo.svg",
+    "/usr/share/pixmaps/sourceless-logo.png",
+]
+
+
+def should_skip_autostart():
+    """Return True when launched with --autostart in setup/live or already dismissed."""
+    if os.environ.get("USER") == "sourceless-setup":
+        return True
+    try:
+        with open("/proc/cmdline", "r", encoding="utf-8") as fh:
+            if "liveinst" in fh.read().split():
+                return True
+    except OSError:
+        pass
+    if os.path.exists(CONF_PATH):
+        try:
+            with open(CONF_PATH, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.strip().replace(" ", "") == "show_at_login=false":
+                        return True
+        except OSError:
+            pass
+    return False
+
+
+def save_show_preference(show_again):
+    os.makedirs(CONF_DIR, exist_ok=True)
+    with open(CONF_PATH, "w", encoding="utf-8") as fh:
+        fh.write(f"show_at_login={'true' if show_again else 'false'}\n")
+
+
+def read_os_version():
+    try:
+        with open("/usr/lib/sourceless-version", "r", encoding="utf-8") as fh:
+            ver = fh.read().strip()
+            if ver:
+                return ver
+    except OSError:
+        pass
+    return "2026"
+
+
+def launch_detached(cmd):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+class HeroGraphic(QWidget):
+    """Resolution-independent vector hero artwork for each Welcome Center slide."""
+
+    def __init__(self, slide_idx, parent=None):
+        super().__init__(parent)
+        self.slide_idx = slide_idx
+        self.setFixedSize(260, 260)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = self.width(), self.height()
+        cx, cy = w / 2.0, h / 2.0
+
+        # Background glass circle + radial halo
+        halo = QRadialGradient(QPointF(cx, cy), 125)
+        halo_colors = ["#6054F2", "#2AC3A2", "#A7FF52", "#38BDF8", "#7368F7"]
+        hc = QColor(halo_colors[self.slide_idx % len(halo_colors)])
+        hc.setAlpha(78)
+        halo.setColorAt(0.0, hc)
+        halo.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.fillRect(0, 0, w, h, halo)
+
+        p.setBrush(QColor(16, 20, 35, 195))
+        ring_grad = QLinearGradient(25, 25, 235, 235)
+        ring_grad.setColorAt(0.0, QColor("#A7FF52"))
+        ring_grad.setColorAt(0.5, QColor("#6054F2"))
+        ring_grad.setColorAt(1.0, QColor("#2AC3A2"))
+        p.setPen(QPen(ring_grad, 1.8))
+        p.drawRoundedRect(QRectF(26, 26, 208, 208), 38, 38)
+
+        if self.slide_idx == 0:
+            # Obsidian prism rings + SourceLess star
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for rad, alpha in ((72, 95), (54, 150)):
+                p.setPen(QPen(QColor(115, 104, 247, alpha), 1.5))
+                p.drawEllipse(QPointF(cx, cy), rad, rad)
+            diamond = QPolygonF([
+                QPointF(cx, cy - 42),
+                QPointF(cx + 38, cy),
+                QPointF(cx, cy + 42),
+                QPointF(cx - 38, cy),
+            ])
+            p.setBrush(QColor(96, 84, 242, 75))
+            p.setPen(QPen(QColor("#A7FF52"), 2.5))
+            p.drawPolygon(diamond)
+            p.setBrush(QColor("#A7FF52"))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx, cy), 8, 8)
+
+        elif self.slide_idx == 1:
+            # Isometric Cyber Security Shield + Checkmark
+            shield = QPainterPath()
+            shield.moveTo(cx, cy - 58)
+            shield.lineTo(cx + 48, cy - 38)
+            shield.lineTo(cx + 48, cy + 8)
+            shield.cubicTo(cx + 48, cy + 40, cx + 16, cy + 58, cx, cy + 66)
+            shield.cubicTo(cx - 16, cy + 58, cx - 48, cy + 40, cx - 48, cy + 8)
+            shield.lineTo(cx - 48, cy - 38)
+            shield.closeSubpath()
+            sg = QLinearGradient(cx - 48, cy - 58, cx + 48, cy + 66)
+            sg.setColorAt(0.0, QColor(96, 84, 242, 110))
+            sg.setColorAt(1.0, QColor(42, 195, 162, 70))
+            p.fillPath(shield, sg)
+            p.setPen(QPen(QColor("#2AC3A2"), 2.5))
+            p.drawPath(shield)
+
+            check = QPainterPath()
+            check.moveTo(cx - 18, cy + 2)
+            check.lineTo(cx - 4, cy + 16)
+            check.lineTo(cx + 22, cy - 14)
+            p.setPen(QPen(QColor("#A7FF52"), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(check)
+
+        elif self.slide_idx == 2:
+            # Isometric Container Hexagon + Terminal Prompt
+            pts = []
+            for k in range(6):
+                ang = math.radians(60 * k - 90)
+                pts.append(QPointF(cx + 58 * math.cos(ang), cy + 58 * math.sin(ang)))
+            poly = QPolygonF(pts)
+            p.setBrush(QColor(20, 26, 46, 210))
+            p.setPen(QPen(QColor("#6054F2"), 2.4))
+            p.drawPolygon(poly)
+            p.setPen(QPen(QColor("#A7FF52"), 3.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawLine(QPointF(cx - 22, cy - 14), QPointF(cx - 6, cy))
+            p.drawLine(QPointF(cx - 22, cy + 14), QPointF(cx - 6, cy))
+            p.drawLine(QPointF(cx + 4, cy + 14), QPointF(cx + 24, cy + 14))
+
+        elif self.slide_idx == 3:
+            # Trio of Glass App Tiles + Verified Badge
+            tiles = [
+                (cx - 56, cy - 42, "#6054F2"),
+                (cx - 16, cy - 16, "#2AC3A2"),
+                (cx + 12, cy - 52, "#38BDF8"),
+            ]
+            for tx, ty, col in tiles:
+                p.setBrush(QColor(22, 28, 48, 225))
+                p.setPen(QPen(QColor(col), 2.0))
+                p.drawRoundedRect(QRectF(tx, ty, 52, 52), 12, 12)
+                p.setBrush(QColor(col))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawEllipse(QPointF(tx + 26, ty + 26), 9, 9)
+
+        elif self.slide_idx == 4:
+            # Acoustic Chime Waveform + 3 Theme Swatches
+            bars = [16, 32, 52, 74, 58, 84, 48, 66, 38, 20]
+            bw = 7
+            gap = 6
+            start_x = cx - ((len(bars) * (bw + gap) - gap) / 2.0)
+            for idx, bh in enumerate(bars):
+                col = "#A7FF52" if idx % 3 == 0 else ("#6054F2" if idx % 3 == 1 else "#2AC3A2")
+                p.setBrush(QColor(col))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(QRectF(start_x + idx * (bw + gap), cy - 12 - bh / 2.0, bw, bh), 3.5, 3.5)
+            swatches = ["#6054F2", "#14B8A6", "#181D2F"]
+            for i, col in enumerate(swatches):
+                p.setBrush(QColor(col))
+                p.setPen(QPen(QColor("#E8ECFF"), 1.3))
+                p.drawEllipse(QPointF(cx - 28 + i * 28, cy + 56), 9, 9)
+        p.end()
+
+
+class WelcomeCenterWindow(QMainWindow):
+    """Frameless Cyber-Glass onboarding tour for SourceLess OS."""
+
+    SLIDES = [
+        {
+            "badge": "WELCOME TO SOURCELESS OS",
+            "title": "Designed for Clarity & Zero-Trust Safety",
+            "body": (
+                "Welcome to your hardened SourceLess OS workspace powered by KDE Plasma 6 and "
+                "our custom Cyber-Glass architecture. Every system layer is streamlined for speed, "
+                "clean acoustics, and effortless security."
+            ),
+            "bullets": [
+                "Unified Liquid Glass window frames, floating dock, and Start Menu",
+                "Immutable signed base system with atomic background OS updates",
+                "3 official dark glass & stealth themes ready in Control Center",
+            ],
+            "actions": [],
+        },
+        {
+            "badge": "SECURITY ARCHITECTURE",
+            "title": "Protected by Multi-Layer Lockdown",
+            "body": (
+                "Your operating system stays read-only and cryptographically verified via Cosign keys, "
+                "SELinux Enforcing policy, Kernel Integrity Lockdown, and our Real-Time YARA Shield."
+            ),
+            "bullets": [
+                "Live malware & infostealer scanning on ~/Downloads and autostart",
+                "Locked host privilege model requiring explicit Support authorization",
+                "Full visibility & 1-click quick scans in Privacy & security",
+            ],
+            "actions": [
+                ("Open Security Posture", ["/usr/bin/sourceless-control-center"]),
+            ],
+        },
+        {
+            "badge": "ISOLATED CLI WORKSPACE",
+            "title": "Run Commands & Apps Safely in Terminal Sandbox",
+            "body": (
+                "Need to compile code, run scripts, or install Linux packages with apt? "
+                "Terminal Sandbox launches an isolated Ubuntu 24.04 LTS rootless container "
+                "that cannot touch your host OS."
+            ),
+            "bullets": [
+                "Shares only ~/Sandbox <-> /workspace — credentials remain isolated",
+                "Zero RAM & zero CPU usage automatically once all windows close",
+                "1-click Reset rebuilds the clean container anytime",
+            ],
+            "actions": [
+                ("Launch Terminal Sandbox", ["/usr/bin/sourceless-terminal-sandbox", "--launch"]),
+                ("Open ~/Sandbox Folder", ["/usr/bin/sourceless-terminal-sandbox", "--open-folder"]),
+            ],
+        },
+        {
+            "badge": "SANDBOXED SOFTWARE",
+            "title": "Verified Applications & Permission Control",
+            "body": (
+                "Install desktop apps from verified Flathub repositories using Discover, and "
+                "inspect or restrict individual app permissions anytime using Flatseal."
+            ),
+            "bullets": [
+                "Verified Flathub apps only — unverified upstream repos disabled",
+                "Built-in hardened Firefox and Flatseal preconfigured out of the box",
+                "All user apps run cleanly isolated from immutable system directories",
+            ],
+            "actions": [
+                ("Open App Store (Discover)", ["/usr/bin/plasma-discover"]),
+                ("Open Flatseal", ["/usr/bin/flatpak", "run", "com.github.tchx84.Flatseal"]),
+            ],
+        },
+        {
+            "badge": "PERSONALIZE & SOUND",
+            "title": "Make SourceLess OS Uniquely Yours",
+            "body": (
+                "Switch between Liquid Glass, Cyber Aurora, and Stealth Matte themes, choose a 4K "
+                "dark backdrop, and customize the Obsidian Crystal startup chime in Control Center."
+            ),
+            "bullets": [
+                "Live 4K wallpapers and GPU blur strength tuning",
+                "Toggle or preview the custom 48 kHz startup acoustic chime",
+                "Re-open Welcome Center anytime from the Start Menu or Control Center",
+            ],
+            "actions": [
+                ("Open Control Center", ["/usr/bin/sourceless-control-center"]),
+                ("Preview Startup Chime", ["/usr/bin/sourceless-startup-sound", "--preview"]),
+            ],
+        },
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self._drag_pos = None
+        self.setWindowTitle("Welcome to SourceLess OS")
+        self.setFixedSize(920, 600)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        self._build_ui()
+        self._apply_styles()
+        self._go_to(0)
+
+    def _find_logo(self):
+        for p in LOGO_PATHS:
+            if os.path.exists(p):
+                return p
+        return None
+
+    def _build_ui(self):
+        outer_frame = QFrame()
+        outer_frame.setObjectName("outerGradientFrame")
+        self.setCentralWidget(outer_frame)
+
+        outer_lay = QVBoxLayout(outer_frame)
+        outer_lay.setContentsMargins(2, 2, 2, 2)
+
+        inner = QFrame()
+        inner.setObjectName("innerCanvas")
+        outer_lay.addWidget(inner)
+
+        main_lay = QVBoxLayout(inner)
+        main_lay.setContentsMargins(0, 0, 0, 0)
+        main_lay.setSpacing(0)
+
+        # Custom Draggable Title Bar
+        title_bar = QFrame()
+        title_bar.setObjectName("titleBar")
+        title_bar.setFixedHeight(52)
+        title_bar.mousePressEvent = self._header_mouse_press
+        title_bar.mouseMoveEvent = self._header_mouse_move
+        tb_lay = QHBoxLayout(title_bar)
+        tb_lay.setContentsMargins(22, 0, 16, 0)
+        tb_lay.setSpacing(10)
+
+        logo_path = self._find_logo()
+        if logo_path:
+            logo_lbl = QLabel()
+            logo_lbl.setPixmap(
+                QPixmap(logo_path).scaled(
+                    22, 22, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                )
+            )
+            tb_lay.addWidget(logo_lbl)
+
+        tb_title = QLabel("SOURCELESS WELCOME CENTER")
+        tb_title.setObjectName("tbTitle")
+        tb_lay.addWidget(tb_title)
+
+        ver_badge = QLabel(f"v{read_os_version()}  •  {socket.gethostname()}")
+        ver_badge.setObjectName("verBadge")
+        tb_lay.addWidget(ver_badge)
+
+        tb_lay.addStretch(1)
+
+        close_btn = QPushButton("✕")
+        close_btn.setObjectName("closeBtn")
+        close_btn.setFixedSize(28, 28)
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self._finish_tour)
+        tb_lay.addWidget(close_btn)
+
+        main_lay.addWidget(title_bar)
+
+        # Slide Stack
+        self.stack = QStackedWidget()
+        for idx, slide in enumerate(self.SLIDES):
+            self.stack.addWidget(self._build_slide_widget(idx, slide))
+        main_lay.addWidget(self.stack, stretch=1)
+
+        # Footer Bar
+        footer = QFrame()
+        footer.setObjectName("footerBar")
+        footer.setFixedHeight(64)
+        foot_lay = QHBoxLayout(footer)
+        foot_lay.setContentsMargins(26, 0, 26, 0)
+        foot_lay.setSpacing(12)
+
+        self.show_again_cb = QCheckBox("Show again at next sign-in")
+        self.show_again_cb.setObjectName("showAgainCheck")
+        self.show_again_cb.setChecked(False)
+        foot_lay.addWidget(self.show_again_cb)
+
+        foot_lay.addStretch(1)
+
+        # Step indicator dots
+        self._dots = []
+        for i in range(len(self.SLIDES)):
+            dot = QPushButton()
+            dot.setObjectName("stepDot")
+            dot.setFixedSize(10, 10)
+            dot.setCursor(Qt.CursorShape.PointingHandCursor)
+            dot.clicked.connect(lambda _c, target=i: self._go_to(target))
+            self._dots.append(dot)
+            foot_lay.addWidget(dot)
+
+        foot_lay.addStretch(1)
+
+        self.skip_btn = QPushButton("Skip")
+        self.skip_btn.setObjectName("ghostBtn")
+        self.skip_btn.setFixedHeight(36)
+        self.skip_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.skip_btn.clicked.connect(self._finish_tour)
+        foot_lay.addWidget(self.skip_btn)
+
+        self.back_btn = QPushButton("← Back")
+        self.back_btn.setObjectName("secondaryBtn")
+        self.back_btn.setFixedHeight(36)
+        self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_btn.clicked.connect(lambda: self._go_to(max(0, self.stack.currentIndex() - 1)))
+        foot_lay.addWidget(self.back_btn)
+
+        self.next_btn = QPushButton("Next →")
+        self.next_btn.setObjectName("primaryBtn")
+        self.next_btn.setFixedHeight(36)
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_btn.clicked.connect(self._on_next_clicked)
+        foot_lay.addWidget(self.next_btn)
+
+        main_lay.addWidget(footer)
+
+    def _build_slide_widget(self, idx, slide):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(36, 26, 36, 20)
+        lay.setSpacing(34)
+
+        left_col = QVBoxLayout()
+        left_col.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero = HeroGraphic(idx)
+        left_col.addWidget(hero)
+        lay.addLayout(left_col)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(12)
+        right_col.addStretch(1)
+
+        badge = QLabel(slide["badge"])
+        badge.setObjectName("slideBadge")
+        right_col.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        title = QLabel(slide["title"])
+        title.setObjectName("slideTitle")
+        title.setWordWrap(True)
+        right_col.addWidget(title)
+
+        body = QLabel(slide["body"])
+        body.setObjectName("slideBody")
+        body.setWordWrap(True)
+        right_col.addWidget(body)
+
+        bullets_box = QFrame()
+        bullets_box.setObjectName("bulletsBox")
+        bl = QVBoxLayout(bullets_box)
+        bl.setContentsMargins(16, 12, 16, 12)
+        bl.setSpacing(8)
+        for btext in slide["bullets"]:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            dot = QLabel("●")
+            dot.setStyleSheet("color: #A7FF52; font-size: 9px;")
+            lbl = QLabel(btext)
+            lbl.setObjectName("bulletText")
+            lbl.setWordWrap(True)
+            row.addWidget(dot, alignment=Qt.AlignmentFlag.AlignTop)
+            row.addWidget(lbl, stretch=1)
+            bl.addLayout(row)
+        right_col.addWidget(bullets_box)
+
+        if slide["actions"]:
+            act_row = QHBoxLayout()
+            act_row.setSpacing(10)
+            for label, cmd in slide["actions"]:
+                abtn = QPushButton(label)
+                abtn.setObjectName("actionPillBtn")
+                abtn.setFixedHeight(36)
+                abtn.setCursor(Qt.CursorShape.PointingHandCursor)
+                abtn.clicked.connect(lambda _c, c=cmd: launch_detached(c))
+                act_row.addWidget(abtn)
+            act_row.addStretch(1)
+            right_col.addLayout(act_row)
+
+        right_col.addStretch(1)
+        lay.addLayout(right_col, stretch=1)
+        return w
+
+    def _header_mouse_press(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+
+    def _header_mouse_move(self, event):
+        if self._drag_pos is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+
+    def _go_to(self, idx):
+        self.stack.setCurrentIndex(idx)
+        for i, dot in enumerate(self._dots):
+            active = i == idx
+            dot.setFixedSize(22 if active else 10, 10)
+            dot.setStyleSheet(
+                f"background-color: {'#A7FF52' if active else 'rgba(148, 155, 192, 0.35)'};"
+                "border: none; border-radius: 5px;"
+            )
+        self.back_btn.setVisible(idx > 0)
+        self.skip_btn.setVisible(idx < len(self.SLIDES) - 1)
+        self.next_btn.setText("Get Started" if idx == len(self.SLIDES) - 1 else "Next →")
+
+    def _on_next_clicked(self):
+        cur = self.stack.currentIndex()
+        if cur < len(self.SLIDES) - 1:
+            self._go_to(cur + 1)
+        else:
+            self._finish_tour()
+
+    def _finish_tour(self):
+        save_show_preference(self.show_again_cb.isChecked())
+        self.close()
+
+    def _apply_styles(self):
+        self.setStyleSheet(
+            """
+            #outerGradientFrame {
+                border-radius: 20px;
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:1,
+                    stop:0 #A7FF52, stop:0.5 #6054F2, stop:1 #2AC3A2
+                );
+            }
+            #innerCanvas {
+                background-color: #0B0E19;
+                border-radius: 18px;
+            }
+            #titleBar {
+                background-color: #0E1220;
+                border-top-left-radius: 18px;
+                border-top-right-radius: 18px;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            }
+            #footerBar {
+                background-color: #0E1220;
+                border-bottom-left-radius: 18px;
+                border-bottom-right-radius: 18px;
+                border-top: 1px solid rgba(255, 255, 255, 0.08);
+            }
+            #tbTitle {
+                color: #E8ECFF;
+                font-size: 12px;
+                font-weight: 800;
+                letter-spacing: 1.5px;
+            }
+            #verBadge {
+                color: #949BC0;
+                background-color: rgba(255, 255, 255, 0.05);
+                border: 1px solid rgba(255, 255, 255, 0.10);
+                border-radius: 999px;
+                padding: 3px 10px;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            #closeBtn {
+                background-color: rgba(255, 255, 255, 0.06);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 14px;
+                color: #E8ECFF;
+                font-size: 13px;
+                font-weight: 700;
+            }
+            #closeBtn:hover {
+                background-color: #F2546D;
+                border-color: #F2546D;
+                color: #FFFFFF;
+            }
+            #slideBadge {
+                color: #A7FF52;
+                background-color: rgba(167, 255, 82, 0.13);
+                border: 1px solid rgba(167, 255, 82, 0.36);
+                border-radius: 999px;
+                padding: 4px 12px;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 1.4px;
+            }
+            #slideTitle {
+                color: #E8ECFF;
+                font-size: 24px;
+                font-weight: 800;
+            }
+            #slideBody {
+                color: #9DA5CA;
+                font-size: 13px;
+            }
+            #bulletsBox {
+                background-color: rgba(20, 26, 44, 0.82);
+                border: 1px solid rgba(255, 255, 255, 0.09);
+                border-radius: 12px;
+            }
+            #bulletText {
+                color: #DCE2FA;
+                font-size: 12px;
+            }
+            #actionPillBtn {
+                background-color: rgba(96, 84, 242, 0.22);
+                border: 1px solid rgba(115, 104, 247, 0.58);
+                border-radius: 9px;
+                color: #E8ECFF;
+                font-size: 12px;
+                font-weight: 700;
+                padding: 0 14px;
+            }
+            #actionPillBtn:hover {
+                background-color: rgba(96, 84, 242, 0.42);
+                border-color: #A7FF52;
+            }
+            #showAgainCheck {
+                color: #949BC0;
+                font-size: 12px;
+            }
+            #primaryBtn {
+                background-color: #6054F2;
+                border: 1px solid rgba(167, 255, 82, 0.35);
+                border-radius: 9px;
+                color: #FFFFFF;
+                font-size: 13px;
+                font-weight: 700;
+                padding: 0 18px;
+            }
+            #primaryBtn:hover {
+                background-color: #7368F7;
+            }
+            #secondaryBtn {
+                background-color: rgba(255, 255, 255, 0.06);
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                border-radius: 9px;
+                color: #E8ECFF;
+                font-size: 13px;
+                font-weight: 600;
+                padding: 0 14px;
+            }
+            #secondaryBtn:hover {
+                background-color: rgba(255, 255, 255, 0.12);
+            }
+            #ghostBtn {
+                background: transparent;
+                border: none;
+                color: #949BC0;
+                font-size: 13px;
+                font-weight: 600;
+                padding: 0 10px;
+            }
+            #ghostBtn:hover {
+                color: #E8ECFF;
+            }
+            """
+        )
+
+
+def main():
+    if "--autostart" in sys.argv and should_skip_autostart():
+        sys.exit(0)
+    app = QApplication(sys.argv)
+    win = WelcomeCenterWindow()
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

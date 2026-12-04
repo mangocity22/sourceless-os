@@ -1,6 +1,5 @@
 # /etc/starship.toml - SourceLess OS Global Shell Prompt
 
-# Prompt layout format
 format = """
 $username\
 $hostname\
@@ -10,27 +9,23 @@ $git_status\
 $character
 """
 
-# Username module (always visible)
 [username]
 show_always = true
-style_user = "bold green"
-style_root = "bold red"
+style_user = "bold #A7FF52"
+style_root = "bold #F2546D"
 format = "[$user]($style)"
 
-# Hostname module
 [hostname]
 ssh_only = false
-style = "bold blue"
+style = "bold #7368F7"
 format = "@[$hostname]($style) in "
 
-# Current working directory module
 [directory]
 truncation_length = 3
 truncation_symbol = "…/"
-style = "bold cyan"
+style = "bold #2AC3A2"
 format = "[$path]($style) "
 
-# Prompt character indicator
 [character]
-success_symbol = "[❯](bold green)"
-error_symbol = "[❯](bold red)"
+success_symbol = "[❯](bold #A7FF52)"
+error_symbol = "[❯](bold #F2546D)"

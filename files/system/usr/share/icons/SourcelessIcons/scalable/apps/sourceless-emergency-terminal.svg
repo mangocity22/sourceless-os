@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="emBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#251A28"/>
+      <stop offset="100%" stop-color="#0B0D16"/>
+    </linearGradient>
+    <linearGradient id="emRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F5A623"/>
+      <stop offset="55%" stop-color="#F2546D"/>
+      <stop offset="100%" stop-color="#6054F2"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#emBg)" stroke="url(#emRim)" stroke-width="2.4"/>
+  <!-- Security Shield -->
+  <path d="M32,13 L48,19 V32 C48,41.5 40.5,47.8 32,51 C23.5,47.8 16,41.5 16,32 V19 Z" fill="#F2546D" fill-opacity="0.16" stroke="url(#emRim)" stroke-width="2.1" stroke-linejoin="round"/>
+  <!-- Keyhole / Lock Node -->
+  <circle cx="32" cy="28" r="4.2" fill="none" stroke="#F5A623" stroke-width="2.2"/>
+  <line x1="32" y1="32.2" x2="32" y2="41" stroke="#F5A623" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="32" y1="37" x2="36" y2="37" stroke="#F5A623" stroke-width="2.0" stroke-linecap="round"/>
+</svg>

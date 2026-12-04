@@ -56,8 +56,14 @@ for u in $(awk -F: '$3 >= 1000 && $1 != "nobody" && $1 != "liveuser" && $1 != "s
         echo "${u}:${NEXT_SUBGID}:65536" >> /etc/subgid
     fi
     U_HOME=$(getent passwd "$u" | cut -d: -f6)
-    if [ -n "$U_HOME" ] && [ -d "$U_HOME" ] && [ ! -d "$U_HOME/Sandbox" ]; then
-        mkdir -p "$U_HOME/Sandbox"
+    if [ -n "$U_HOME" ] && [ -d "$U_HOME" ]; then
+        if [ ! -d "$U_HOME/Sandbox" ]; then
+            mkdir -p "$U_HOME/Sandbox"
+        fi
+        if [ ! -f "$U_HOME/Sandbox/.directory" ]; then
+            printf '[Desktop Entry]\nIcon=folder-sandbox\n' > "$U_HOME/Sandbox/.directory"
+        fi
+        chown -R "$u:$u" "$U_HOME/Sandbox/.directory" 2>/dev/null || true
         chown "$u:$u" "$U_HOME/Sandbox" 2>/dev/null || true
     fi
 done

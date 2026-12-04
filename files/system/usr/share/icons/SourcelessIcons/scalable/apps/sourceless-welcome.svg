@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="wlBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E243B"/>
+      <stop offset="100%" stop-color="#0A0D18"/>
+    </linearGradient>
+    <linearGradient id="wlRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A7FF52"/>
+      <stop offset="50%" stop-color="#6054F2"/>
+      <stop offset="100%" stop-color="#2AC3A2"/>
+    </linearGradient>
+    <linearGradient id="wlStar" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A7FF52"/>
+      <stop offset="55%" stop-color="#7368F7"/>
+      <stop offset="100%" stop-color="#2AC3A2"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#wlBg)" stroke="url(#wlRim)" stroke-width="2.4"/>
+  <circle cx="32" cy="32" r="18" fill="none" stroke="#6054F2" stroke-opacity="0.45" stroke-width="1.5"/>
+  <!-- 4-point SourceLess Star Prism -->
+  <path d="M32,14 L37.5,26.5 L50,32 L37.5,37.5 L32,50 L26.5,37.5 L14,32 L26.5,26.5 Z" fill="url(#wlStar)" fill-opacity="0.28" stroke="url(#wlStar)" stroke-width="2.2" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#A7FF52"/>
+</svg>

@@ -6,9 +6,19 @@ set -euo pipefail
 FULLNAME=""
 USERNAME=""
 HOSTNAME_VAL="sourceless-pc"
+THEME_VAL="SourcelessGlass"
+WALLPAPER_VAL=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --reboot)
+            systemctl reboot
+            exit 0
+            ;;
+        --poweroff)
+            systemctl poweroff
+            exit 0
+            ;;
         --fullname)
             FULLNAME="${2:-}"
             shift 2
@@ -19,6 +29,14 @@ while [ "$#" -gt 0 ]; do
             ;;
         --hostname)
             HOSTNAME_VAL="${2:-sourceless-pc}"
+            shift 2
+            ;;
+        --theme)
+            THEME_VAL="${2:-SourcelessGlass}"
+            shift 2
+            ;;
+        --wallpaper)
+            WALLPAPER_VAL="${2:-}"
             shift 2
             ;;
         *)
@@ -69,7 +87,12 @@ if ! grep -q "^${USERNAME}:" /etc/subgid 2>/dev/null; then
     echo "${USERNAME}:${NEXT_SUBGID}:65536" >> /etc/subgid
 fi
 mkdir -p "/var/home/${USERNAME}/Sandbox"
-chown "${USERNAME}:${USERNAME}" "/var/home/${USERNAME}/Sandbox" 2>/dev/null || true
+printf '[Desktop Entry]\nIcon=folder-sandbox\n' > "/var/home/${USERNAME}/Sandbox/.directory"
+chown -R "${USERNAME}:${USERNAME}" "/var/home/${USERNAME}/Sandbox" 2>/dev/null || true
+
+if ! echo "$THEME_VAL" | grep -Eq '^[A-Za-z0-9_-]+$' || [ ! -d "/usr/share/plasma/desktoptheme/${THEME_VAL}" ]; then
+    THEME_VAL="SourcelessGlass"
+fi
 
 printf '%s:%s\n' "$USERNAME" "$NEW_PASS" | chpasswd
 hostnamectl set-hostname "$HOSTNAME_VAL" 2>/dev/null || echo "$HOSTNAME_VAL" > /etc/hostname
@@ -86,6 +109,27 @@ done
 
 if [ -f /etc/xdg/Kvantum/kvantum.kvconfig ]; then
     cp -f /etc/xdg/Kvantum/kvantum.kvconfig "${USER_HOME}/.config/Kvantum/kvantum.kvconfig"
+fi
+
+# Apply OOBE-selected SourceLess theme & wallpaper preference
+if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file "${USER_HOME}/.config/plasmarc" --group Theme --key name "$THEME_VAL" 2>/dev/null || true
+    kwriteconfig6 --file "${USER_HOME}/.config/kdeglobals" --group General --key ColorScheme "$THEME_VAL" 2>/dev/null || true
+    kwriteconfig6 --file "${USER_HOME}/.config/Kvantum/kvantum.kvconfig" --group General --key theme "$THEME_VAL" 2>/dev/null || true
+    kwriteconfig6 --file "${USER_HOME}/.config/kwinrc" --group org.kde.kdecoration2 --key theme "__aurorae__svg__${THEME_VAL}" 2>/dev/null || true
+    if [ "$THEME_VAL" = "SourcelessObsidian" ]; then
+        kwriteconfig6 --file "${USER_HOME}/.config/kwinrc" --group Plugins --key blurEnabled "false" 2>/dev/null || true
+    else
+        kwriteconfig6 --file "${USER_HOME}/.config/kwinrc" --group Plugins --key blurEnabled "true" 2>/dev/null || true
+    fi
+fi
+
+if [ -n "$WALLPAPER_VAL" ] && [ -f "$WALLPAPER_VAL" ]; then
+    case "$WALLPAPER_VAL" in
+        /usr/share/wallpapers/*)
+            printf '%s\n' "$WALLPAPER_VAL" > "${USER_HOME}/.config/sourceless-oobe-wallpaper"
+            ;;
+    esac
 fi
 
 if ! grep -q "starship init bash" "${USER_HOME}/.bashrc" 2>/dev/null; then

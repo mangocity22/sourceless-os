@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Welcome to SourceLess OS
+GenericName=OS Welcome Tour
+Comment=Interactive tour of SourceLess OS security, Terminal Sandbox, and customization
+Exec=/usr/bin/sourceless-welcome
+Icon=sourceless-welcome
+Type=Application
+Categories=System;Documentation;Utility;
+Keywords=welcome;tour;guide;sourceless;sandbox;security;themes;
+StartupNotify=true

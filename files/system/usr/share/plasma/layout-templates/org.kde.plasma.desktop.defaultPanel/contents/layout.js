@@ -21,20 +21,20 @@ kickoff.writeConfig("icon", "sourceless-logo");
 // Left flexible spacer to center the task manager
 bar.addWidget("org.kde.plasma.panelspacer");
 
-// Centered Icons-Only Task Manager with pinned file manager and browser
+// Centered Icons-Only Task Manager with curated SourceLess & system launchers
 var tasks = bar.addWidget("org.kde.plasma.icontasks");
 tasks.currentConfigGroup = ["General"];
-tasks.writeConfig("launchers", "preferred://filemanager,preferred://browser");
+tasks.writeConfig("launchers", "applications:sourceless-control-center.desktop,preferred://filemanager,preferred://browser,applications:sourceless-terminal-sandbox.desktop,applications:org.kde.discover.desktop");
 
 // Right flexible spacer
 bar.addWidget("org.kde.plasma.panelspacer");
 
-// Compact system tray showing network and volume by default
+// Compact system tray showing network, volume, and notifications by default
 var tray = bar.addWidget("org.kde.plasma.systemtray");
 tray.currentConfigGroup = ["General"];
 tray.writeConfig("scaleIconsToFit", "false");
-tray.writeConfig("shownItems", "org.kde.plasma.networkmanagement,org.kde.plasma.volume");
-tray.writeConfig("hiddenItems", "org.kde.plasma.clipboard,org.kde.plasma.brightness,org.kde.plasma.devicenotifier,org.kde.plasma.notifications");
+tray.writeConfig("shownItems", "org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.notifications");
+tray.writeConfig("hiddenItems", "org.kde.plasma.clipboard,org.kde.plasma.brightness,org.kde.plasma.devicenotifier");
 
 // Sourceless digital clock and calendar widget
 bar.addWidget("org.sourceless.clock");

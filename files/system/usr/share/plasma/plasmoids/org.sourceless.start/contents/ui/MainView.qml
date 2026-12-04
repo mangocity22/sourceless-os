@@ -41,12 +41,12 @@ Item {
     readonly property color highlightedTextColor: Kirigami.Theme.highlightedTextColor
     readonly property bool isTop: plasmoid.location == PlasmaCore.Types.TopEdge & plasmoid.configuration.launcherPosition != 2 & !plasmoid.configuration.floating
 
-    readonly property color glowColor1: plasmoid.configuration.glowColor == 0 ? "#D300DC" :
-                                        plasmoid.configuration.glowColor == 1 ? "#20bdff" :
-                                        "#ff005d"
-    readonly property color glowColor2: plasmoid.configuration.glowColor == 0 ? "#8700FF" :
-                                        plasmoid.configuration.glowColor == 1 ? "#5433ff" :
-                                        "#ff8b26"
+    readonly property color glowColor1: plasmoid.configuration.glowColor == 0 ? "#A7FF52" :
+                                        plasmoid.configuration.glowColor == 1 ? "#2AC3A2" :
+                                        "#7368F7"
+    readonly property color glowColor2: plasmoid.configuration.glowColor == 0 ? "#6054F2" :
+                                        plasmoid.configuration.glowColor == 1 ? "#38BDF8" :
+                                        "#F2546D"
 
     property bool showAllApps: false
 
@@ -114,6 +114,27 @@ Item {
                 anchors.leftMargin: 28
                 anchors.top: parent.top
                 anchors.topMargin: 20
+            }
+            Column {
+                visible: floatingAvatar.visible
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.top: parent.top
+                anchors.topMargin: 4
+                spacing: 2
+                Label {
+                    text: "SOURCELESS OS"
+                    font.pixelSize: 10
+                    font.bold: true
+                    font.letterSpacing: 1.5
+                    color: "#A7FF52"
+                }
+                Label {
+                    text: kuser.fullName && kuser.fullName !== "" ? kuser.fullName : kuser.loginName
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: main.textColor
+                }
             }
         }
 

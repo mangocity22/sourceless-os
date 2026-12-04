@@ -3,11 +3,12 @@
     "KPlugin": {
         "Id": "SourcelessGlass",
         "Name": "SourceLess Liquid Glass",
-        "Version": "1.0"
+        "Description": "Frosted Obsidian glass with Cyber Violet & Lime rim lighting (GPU Blur)",
+        "Version": "2.0"
     },
     "ContrastEffect": {
         "enabled": true,
-        "contrast": 1.05,
+        "contrast": 1.08,
         "intensity": 1.0,
         "saturation": 1.25
     },

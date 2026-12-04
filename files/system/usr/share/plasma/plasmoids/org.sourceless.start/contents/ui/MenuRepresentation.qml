@@ -63,7 +63,7 @@ PlasmaCore.Dialog {
     
     property int rows: Plasmoid.configuration.numberOfRows
     // Corner radius of the menu (same for top and bottom corners)
-    property int cornerRadius: 24
+    property int cornerRadius: 22
     // Fixed number of app columns (apps per row)
     property int columns: 4
     
@@ -136,15 +136,22 @@ PlasmaCore.Dialog {
           height: parent.height + root.margins.top + root.margins.bottom
 
           Rectangle {
-            id: menuBackground
+            id: menuBackgroundBorder
             anchors.fill: parent
             radius: root.cornerRadius
-            color: Qt.rgba(Kirigami.Theme.backgroundColor.r,
-                           Kirigami.Theme.backgroundColor.g,
-                           Kirigami.Theme.backgroundColor.b,
-                           0.95)
-            border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.08)
+            gradient: Gradient {
+              GradientStop { position: 0.0; color: Qt.rgba(0.655, 1.0, 0.322, 0.42) }
+              GradientStop { position: 0.5; color: Qt.rgba(0.376, 0.329, 0.949, 0.48) }
+              GradientStop { position: 1.0; color: Qt.rgba(0.165, 0.765, 0.635, 0.42) }
+            }
+
+            Rectangle {
+              id: menuBackground
+              anchors.fill: parent
+              anchors.margins: 1.5
+              radius: root.cornerRadius - 1.5
+              color: Qt.rgba(0.055, 0.07, 0.12, 0.90)
+            }
           }
 
           MainView {

@@ -1,57 +1,63 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120">
+  <defs>
+    <linearGradient id="slPanelRim" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="80" y2="52">
+      <stop offset="0%" stop-color="#A7FF52" stop-opacity="0.52" />
+      <stop offset="50%" stop-color="#7368F7" stop-opacity="0.52" />
+      <stop offset="100%" stop-color="#2AC3A2" stop-opacity="0.52" />
+    </linearGradient>
+  </defs>
 
   <!-- ==================== HINTS ==================== -->
   <rect id="hint-apply-blur-behind" x="0" y="90" width="8" height="8" fill="#ff00ff" />
   <rect id="hint-stretch-borders" x="12" y="90" width="8" height="8" fill="#ff00ff" />
-  <!-- Margini de 2px sus/jos ca să nu micșoreze iconița de Start -->
   <rect id="hint-top-margin" x="38" y="0" width="4" height="2" fill="#ff00ff" />
   <rect id="hint-bottom-margin" x="38" y="50" width="4" height="2" fill="#ff00ff" />
   <rect id="hint-left-margin" x="0" y="24" width="12" height="4" fill="#ff00ff" />
   <rect id="hint-right-margin" x="68" y="24" width="12" height="4" fill="#ff00ff" />
 
-  <!-- ==================== 9-SLICE VISUAL (PURE PATHS, ZERO CLIPPATH) ==================== -->
+  <!-- ==================== 9-SLICE VISUAL (FROSTED OBSIDIAN + CYBER RIM) ==================== -->
   <g id="topleft">
-    <path d="M 0,24 A 24,24 0 0 1 24,0 L 24,24 Z" fill="#141820" fill-opacity="0.28" />
-    <path d="M 0,24 A 24,24 0 0 1 24,0 L 24,1.2 A 22.8,22.8 0 0 0 1.2,24 Z" fill="#ffffff" fill-opacity="0.38" />
+    <path d="M 0,24 A 24,24 0 0 1 24,0 L 24,24 Z" fill="#0C101C" fill-opacity="0.64" />
+    <path d="M 0,24 A 24,24 0 0 1 24,0 L 24,1.2 A 22.8,22.8 0 0 0 1.2,24 Z" fill="url(#slPanelRim)" />
   </g>
 
   <g id="top">
-    <rect x="24" y="0" width="32" height="24" fill="#141820" fill-opacity="0.28" />
-    <rect x="24" y="0" width="32" height="1.2" fill="#ffffff" fill-opacity="0.38" />
+    <rect x="24" y="0" width="32" height="24" fill="#0C101C" fill-opacity="0.64" />
+    <rect x="24" y="0" width="32" height="1.2" fill="url(#slPanelRim)" />
   </g>
 
   <g id="topright">
-    <path d="M 56,0 A 24,24 0 0 1 80,24 L 56,24 Z" fill="#141820" fill-opacity="0.28" />
-    <path d="M 56,0 A 24,24 0 0 1 80,24 L 78.8,24 A 22.8,22.8 0 0 0 56,1.2 Z" fill="#ffffff" fill-opacity="0.38" />
+    <path d="M 56,0 A 24,24 0 0 1 80,24 L 56,24 Z" fill="#0C101C" fill-opacity="0.64" />
+    <path d="M 56,0 A 24,24 0 0 1 80,24 L 78.8,24 A 22.8,22.8 0 0 0 56,1.2 Z" fill="url(#slPanelRim)" />
   </g>
 
   <g id="left">
-    <rect x="0" y="24" width="24" height="4" fill="#141820" fill-opacity="0.28" />
-    <rect x="0" y="24" width="1.2" height="4" fill="#ffffff" fill-opacity="0.38" />
+    <rect x="0" y="24" width="24" height="4" fill="#0C101C" fill-opacity="0.64" />
+    <rect x="0" y="24" width="1.2" height="4" fill="url(#slPanelRim)" />
   </g>
 
   <g id="center">
-    <rect x="24" y="24" width="32" height="4" fill="#141820" fill-opacity="0.28" />
+    <rect x="24" y="24" width="32" height="4" fill="#0C101C" fill-opacity="0.64" />
   </g>
 
   <g id="right">
-    <rect x="56" y="24" width="24" height="4" fill="#141820" fill-opacity="0.28" />
-    <rect x="78.8" y="24" width="1.2" height="4" fill="#ffffff" fill-opacity="0.38" />
+    <rect x="56" y="24" width="24" height="4" fill="#0C101C" fill-opacity="0.64" />
+    <rect x="78.8" y="24" width="1.2" height="4" fill="url(#slPanelRim)" />
   </g>
 
   <g id="bottomleft">
-    <path d="M 24,52 A 24,24 0 0 1 0,28 L 24,28 Z" fill="#141820" fill-opacity="0.28" />
-    <path d="M 24,52 A 24,24 0 0 1 0,28 L 1.2,28 A 22.8,22.8 0 0 0 24,50.8 Z" fill="#ffffff" fill-opacity="0.38" />
+    <path d="M 24,52 A 24,24 0 0 1 0,28 L 24,28 Z" fill="#0C101C" fill-opacity="0.64" />
+    <path d="M 24,52 A 24,24 0 0 1 0,28 L 1.2,28 A 22.8,22.8 0 0 0 24,50.8 Z" fill="url(#slPanelRim)" />
   </g>
 
   <g id="bottom">
-    <rect x="24" y="28" width="32" height="24" fill="#141820" fill-opacity="0.28" />
-    <rect x="24" y="50.8" width="32" height="1.2" fill="#ffffff" fill-opacity="0.38" />
+    <rect x="24" y="28" width="32" height="24" fill="#0C101C" fill-opacity="0.64" />
+    <rect x="24" y="50.8" width="32" height="1.2" fill="url(#slPanelRim)" />
   </g>
 
   <g id="bottomright">
-    <path d="M 80,28 A 24,24 0 0 1 56,52 L 56,28 Z" fill="#141820" fill-opacity="0.28" />
-    <path d="M 80,28 A 24,24 0 0 1 56,52 L 56,50.8 A 22.8,22.8 0 0 0 78.8,28 Z" fill="#ffffff" fill-opacity="0.38" />
+    <path d="M 80,28 A 24,24 0 0 1 56,52 L 56,28 Z" fill="#0C101C" fill-opacity="0.64" />
+    <path d="M 80,28 A 24,24 0 0 1 56,52 L 56,50.8 A 22.8,22.8 0 0 0 78.8,28 Z" fill="url(#slPanelRim)" />
   </g>
 
   <!-- ==================== 9-SLICE KWIN BLUR MASK (PURE PATHS) ==================== -->

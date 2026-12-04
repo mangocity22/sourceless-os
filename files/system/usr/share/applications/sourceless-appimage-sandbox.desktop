@@ -2,6 +2,7 @@
 Type=Application
 Name=SourceLess Sandboxed Runner
 Exec=/usr/bin/sourceless-sandbox %f
+Icon=sourceless-appimage-sandbox
 Terminal=false
 NoDisplay=true
 MimeType=application/x-iso9660-appimage;application/vnd.appimage;

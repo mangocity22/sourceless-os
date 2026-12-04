@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sourceless"
-MARKER="$STATE_DIR/first-login.done"
-
-if [[ -f "$MARKER" ]]; then
+CURRENT_USER="$(id -un 2>/dev/null || true)"
+if [ "$CURRENT_USER" = "sourceless-setup" ] || grep -qw "liveinst" /proc/cmdline 2>/dev/null; then
     exit 0
 fi
 
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sourceless"
+MARKER="$STATE_DIR/first-login.done"
+DESIGN_V2_MARKER="$STATE_DIR/design-v2.done"
+
 mkdir -p "$STATE_DIR"
+
+if [[ -f "$MARKER" && -f "$DESIGN_V2_MARKER" ]]; then
+    exit 0
+fi
 
 # Wait for the graphical session to be fully initialized (up to 30 seconds)
 waited=0
@@ -18,17 +24,7 @@ while ! pgrep -x plasmashell >/dev/null 2>&1 && (( waited < 30 )); do
 done
 sleep 2
 
-# Apply the SourcelessGlass desktop theme and color scheme
-if command -v plasma-apply-desktoptheme >/dev/null 2>&1; then
-    plasma-apply-desktoptheme SourcelessGlass >/dev/null 2>&1 || true
-fi
-if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
-    plasma-apply-colorscheme SourcelessGlass >/dev/null 2>&1 || plasma-apply-colorscheme BreezeDark >/dev/null 2>&1 || true
-fi
-
 QDBUS="$(command -v qdbus-qt6 || command -v qdbus6 || true)"
-
-# Wait up to 10 seconds for plasmashell to register on DBus
 if [[ -n "$QDBUS" ]]; then
     for i in {1..20}; do
         if "$QDBUS" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; then
@@ -36,9 +32,21 @@ if [[ -n "$QDBUS" ]]; then
         fi
         sleep 0.5
     done
+fi
 
-    # Ensure bottom panels keep floating + windows-go-below behavior on first session initialization
-    "$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript '
+if [[ ! -f "$MARKER" ]]; then
+    # Apply initial Sourceless theme unless OOBE already wrote a user choice
+    if ! grep -q "name=" "$HOME/.config/plasmarc" 2>/dev/null; then
+        if command -v plasma-apply-desktoptheme >/dev/null 2>&1; then
+            plasma-apply-desktoptheme SourcelessGlass >/dev/null 2>&1 || true
+        fi
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+            plasma-apply-colorscheme SourcelessGlass >/dev/null 2>&1 || plasma-apply-colorscheme BreezeDark >/dev/null 2>&1 || true
+        fi
+    fi
+
+    if [[ -n "$QDBUS" ]]; then
+        "$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript '
 var ps = panels();
 for (var i = 0; i < ps.length; i++) {
     if (ps[i].location === "bottom") {
@@ -48,14 +56,58 @@ for (var i = 0; i < ps.length; i++) {
     }
 }
 ' >/dev/null 2>&1 || true
+        "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    fi
 
-    "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    WALLPAPER_TARGET="/usr/share/wallpapers/SourceLess/contents/images_dark/3840x2160.jpg"
+    OOBE_WP_FILE="$HOME/.config/sourceless-oobe-wallpaper"
+    if [[ -f "$OOBE_WP_FILE" ]]; then
+        CUSTOM_WP="$(head -n 1 "$OOBE_WP_FILE" 2>/dev/null || true)"
+        if [[ -n "$CUSTOM_WP" && -f "$CUSTOM_WP" ]]; then
+            WALLPAPER_TARGET="$CUSTOM_WP"
+        fi
+    fi
+    if [[ -f "$WALLPAPER_TARGET" ]] && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
+        plasma-apply-wallpaperimage "$WALLPAPER_TARGET" >/dev/null 2>&1 || true
+    fi
+
+    touch "$MARKER"
 fi
 
-WALLPAPER_TARGET="/usr/share/wallpapers/SourceLess/contents/images_dark/3840x2160.jpg"
-if [[ -f "$WALLPAPER_TARGET" ]] && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
-    plasma-apply-wallpaperimage "$WALLPAPER_TARGET" >/dev/null 2>&1 || true
+# One-time migration for Obsidian & Cyber Glass v2 (applies cleanly to both fresh and upgraded VMs)
+if [[ ! -f "$DESIGN_V2_MARKER" ]]; then
+    mkdir -p "$HOME/.config" "$HOME/Sandbox"
+    printf '[Desktop Entry]\nIcon=folder-sandbox\n' > "$HOME/Sandbox/.directory"
+
+    cat << 'EOF' > "$HOME/.config/plasma-welcomerc"
+[General]
+ShowAtLogin=false
+LastSeenVersion=99.99.99
+EOF
+
+    if grep -q "SourcelessGlass" "$HOME/.config/plasmarc" 2>/dev/null || [ ! -f "$HOME/.config/plasmarc" ]; then
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+            plasma-apply-colorscheme SourcelessGlass >/dev/null 2>&1 || true
+        fi
+    fi
+
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-blur --key BlurStrength "10" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-blur --key NoiseStrength "1" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group org.kde.kdecoration2 --key ButtonsOnLeft "" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group org.kde.kdecoration2 --key ButtonsOnRight "IAX" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kcminputrc" --group Mouse --key cursorTheme "breeze_cursors" 2>/dev/null || true
+    fi
+
+    if [[ -n "$QDBUS" ]]; then
+        "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    fi
+
+    touch "$DESIGN_V2_MARKER"
+
+    if [ -x /usr/bin/sourceless-welcome ]; then
+        /usr/bin/sourceless-welcome --autostart >/dev/null 2>&1 &
+    fi
 fi
 
-touch "$MARKER"
 exit 0

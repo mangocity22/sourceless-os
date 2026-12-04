@@ -24,7 +24,7 @@
     </entry>
     <entry name="indicatorColor" type="Color">
       <label>Color of the indicator.</label>
-      <default>#2164C9</default>
+      <default>#A7FF52</default>
     </entry>
     <entry name="enableGreeting" type="Bool">
       <label>Enable the greeting.</label>
@@ -80,7 +80,7 @@
     </entry>
     <entry name="useSystemFontSettings" type="Bool">
       <label>Uses system font settings instead of themes's default.</label>
-      <default>false</default>
+      <default>true</default>
     </entry>
     <entry name="appsIconSize" type="Enum">
       <label>Favorites apps icon size</label>

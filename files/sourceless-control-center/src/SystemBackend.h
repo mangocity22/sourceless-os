@@ -110,6 +110,7 @@ class SystemBackend : public QObject
     Q_PROPERTY(QString currentWallpaper READ currentWallpaper NOTIFY personalizationChanged)
     Q_PROPERTY(bool blurEnabled READ blurEnabled NOTIFY personalizationChanged)
     Q_PROPERTY(bool animationsEnabled READ animationsEnabled NOTIFY personalizationChanged)
+    Q_PROPERTY(bool startupSoundEnabled READ startupSoundEnabled NOTIFY personalizationChanged)
 
     // 8. Apps
     Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY appsChanged)
@@ -250,6 +251,7 @@ public:
     QString currentWallpaper() const { return m_currentWallpaper; }
     bool blurEnabled() const { return m_blurEnabled; }
     bool animationsEnabled() const { return m_animationsEnabled; }
+    bool startupSoundEnabled() const { return m_startupSoundEnabled; }
 
     QVariantList installedApps() const { return m_installedApps; }
 
@@ -362,6 +364,9 @@ public:
     Q_INVOKABLE void applyWallpaper(const QString &path);
     Q_INVOKABLE void setBlurEnabled(bool enabled);
     Q_INVOKABLE void setAnimationsEnabled(bool enabled);
+    Q_INVOKABLE void setStartupSoundEnabled(bool enabled);
+    Q_INVOKABLE void previewStartupSound();
+    Q_INVOKABLE void launchWelcomeCenter();
 
     // App controls
     Q_INVOKABLE void launchApp(const QString &appId);
@@ -559,6 +564,7 @@ private:
     QString m_currentWallpaper;
     bool m_blurEnabled = true;
     bool m_animationsEnabled = true;
+    bool m_startupSoundEnabled = true;
 
     QVariantList m_installedApps;
 

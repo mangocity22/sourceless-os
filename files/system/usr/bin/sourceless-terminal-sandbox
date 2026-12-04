@@ -26,9 +26,22 @@ stop_and_remove_container() {
     podman rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
 }
 
+show_disclaimer() {
+    if ! command -v kdialog >/dev/null 2>&1; then
+        return 0
+    fi
+    kdialog --title "SourceLess Terminal Sandbox" \
+        --dontagain "sourceless_terminal_sandbox:disclaimer_v1" \
+        --continue-label "Open Terminal" \
+        --cancel-label "Cancel" \
+        --warningcontinuecancel "SourceLess Terminal Sandbox — Safe Isolated CLI\n\nWhat this is:\n• An isolated rootless Linux container (not a heavy VM) separated from the immutable SourceLess host OS.\n• Host system files, credentials, and personal directories outside ~/Sandbox remain protected.\n\nEnvironment & Version:\n• Ubuntu 24.04 LTS (Noble Numbat) with main, universe, and multiverse repositories enabled.\n• Essential CLI tools preinstalled on first setup: sudo, software-properties-common, curl, git, nano, ca-certificates, gnupg, unzip.\n\nHow to use:\n• The terminal opens in /workspace, mapped directly to ~/Sandbox on your computer.\n• Install packages freely using: apt update && apt install <package>\n• Closing all Terminal Sandbox windows automatically stops the container (0 MB RAM / 0% CPU when idle).\n• Reset anytime via Control Center -> Privacy & security -> Reset Sandbox (or right-click the app icon)."
+    return $?
+}
+
 case "${1:-}" in
     --open-folder)
         mkdir -p "$SANDBOX_DIR"
+        [ -f "$SANDBOX_DIR/.directory" ] || printf '[Desktop Entry]\nIcon=folder-sandbox\n' > "$SANDBOX_DIR/.directory"
         if command -v dolphin >/dev/null 2>&1; then
             exec dolphin "$SANDBOX_DIR"
         elif command -v xdg-open >/dev/null 2>&1; then
@@ -55,6 +68,8 @@ case "${1:-}" in
                 stop_and_remove_container
                 rm -rf "$SANDBOX_DIR"
                 mkdir -p "$SANDBOX_DIR"
+                printf '[Desktop Entry]\nIcon=folder-sandbox\n' > "$SANDBOX_DIR/.directory"
+                rm -f "$HOME/.config/sourceless_terminal_sandbox" 2>/dev/null || true
                 kdialog --passivepopup "Terminal Sandbox and ~/Sandbox files have been completely wiped." 5 --title "Terminal Sandbox" 2>/dev/null || true
             fi
         fi
@@ -67,6 +82,7 @@ case "${1:-}" in
         ;;
 
     ""|--launch)
+        show_disclaimer || exit 0
         mkdir -p "$SANDBOX_DIR"
         if [ -f "$SANDBOX_PROFILE" ]; then
             exec "$KONSOLE_BIN" --separate --profile "$SANDBOX_PROFILE" -e "$SANDBOX_ENTRY"

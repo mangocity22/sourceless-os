@@ -30,8 +30,8 @@ import org.kde.kirigami as Kirigami
 
 Item {
   property var iconSize
-  width: iconSize * 3.55
-  height: iconSize
+  width: iconSize * 5.35
+  height: iconSize * 1.5
 
   P5Support.DataSource {
       id: executable
@@ -86,60 +86,91 @@ Item {
           : (sourceRow, sourceParent) => !systemFavoritesContainsRow(sourceRow, sourceParent)
   }
 
-  PC3.RoundButton {
-    id: settingsButton
-    visible: true
-    flat: true
-    height: iconSize * 1.5
-    width: height
-    anchors.left: parent.left
+  Row {
+    anchors.fill: parent
+    spacing: iconSize * 0.4
 
-    Kirigami.Icon {
-        id: settingsImage
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.fill: parent
-        source: Qt.resolvedUrl("icons/feather/stngs.svg")
-        isMask: true
-        color: main.textColor
-    }
-    onClicked: {
-      executable.exec("/usr/bin/sourceless-control-center")
-      root.toggle()
-    }
-  }
-
-  PC3.RoundButton {
-      id: leaveButton
-      Accessible.role: Accessible.ButtonMenu
-      anchors.right: parent.right
+    PC3.RoundButton {
+      id: welcomeButton
+      visible: true
       flat: true
       height: iconSize * 1.5
       width: height
-      visible: true
-      // Make it look pressed while the menu is open
-      down: contextMenu.status === PlasmaExtras.Menu.Open || pressed
-      Kirigami.Icon {
-        id: powerImage
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.fill: parent
-        source: Qt.resolvedUrl("icons/feather/pwr.svg")
-        isMask: true
-        color: Kirigami.Theme.textColor
-      }
+      PC3.ToolTip.visible: hovered
+      PC3.ToolTip.text: i18n("Welcome Center")
 
-      Keys.onLeftPressed: event => {
-          if (Qt.application.layoutDirection == Qt.LeftToRight) {
-              nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
-          }
+      Kirigami.Icon {
+          id: welcomeImage
+          anchors.centerIn: parent
+          width: iconSize
+          height: iconSize
+          source: Qt.resolvedUrl("icons/feather/globe.svg")
+          isMask: true
+          color: main.textColor
       }
-      Keys.onRightPressed: event => {
-          if (Qt.application.layoutDirection == Qt.RightToLeft) {
-              nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
-          }
+      onClicked: {
+        executable.exec("/usr/bin/sourceless-welcome")
+        root.toggle()
       }
-      onPressed: contextMenu.openRelative()
+    }
+
+    PC3.RoundButton {
+      id: settingsButton
+      visible: true
+      flat: true
+      height: iconSize * 1.5
+      width: height
+      PC3.ToolTip.visible: hovered
+      PC3.ToolTip.text: i18n("SourceLess Control Center")
+
+      Kirigami.Icon {
+          id: settingsImage
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.fill: parent
+          source: Qt.resolvedUrl("icons/feather/stngs.svg")
+          isMask: true
+          color: main.textColor
+      }
+      onClicked: {
+        executable.exec("/usr/bin/sourceless-control-center")
+        root.toggle()
+      }
+    }
+
+    PC3.RoundButton {
+        id: leaveButton
+        Accessible.role: Accessible.ButtonMenu
+        flat: true
+        height: iconSize * 1.5
+        width: height
+        visible: true
+        PC3.ToolTip.visible: hovered
+        PC3.ToolTip.text: i18n("Session & Power")
+        // Make it look pressed while the menu is open
+        down: contextMenu.status === PlasmaExtras.Menu.Open || pressed
+        Kirigami.Icon {
+          id: powerImage
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.fill: parent
+          source: Qt.resolvedUrl("icons/feather/pwr.svg")
+          isMask: true
+          color: Kirigami.Theme.textColor
+        }
+
+        Keys.onLeftPressed: event => {
+            if (Qt.application.layoutDirection == Qt.LeftToRight) {
+                nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+            }
+        }
+        Keys.onRightPressed: event => {
+            if (Qt.application.layoutDirection == Qt.RightToLeft) {
+                nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+            }
+        }
+        onPressed: contextMenu.openRelative()
+    }
   }
 
   Instantiator {

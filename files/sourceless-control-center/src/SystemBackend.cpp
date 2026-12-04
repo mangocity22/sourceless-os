@@ -2276,6 +2276,7 @@ void SystemBackend::refreshPersonalization()
         QVariantList wallpapers;
         bool blurEnabled = true;
         bool animationsEnabled = true;
+        bool startupSoundEnabled = true;
     };
 
     const QString homePath = QDir::homePath();
@@ -2474,6 +2475,15 @@ void SystemBackend::refreshPersonalization()
             snap.animationsEnabled = kdeglobals.value(QStringLiteral("AnimationDurationFactor"), 1.0).toDouble() > 0.05;
             kdeglobals.endGroup();
 
+            QFile audioConf(homePath + QStringLiteral("/.config/sourceless/audio.conf"));
+            if (audioConf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                const QString audioText = QString::fromUtf8(audioConf.readAll());
+                if (audioText.contains(QStringLiteral("startup_sound=false"))) {
+                    snap.startupSoundEnabled = false;
+                }
+                audioConf.close();
+            }
+
             return snap;
         },
         [this](PersonalizationSnapshot snap) {
@@ -2482,6 +2492,7 @@ void SystemBackend::refreshPersonalization()
             m_wallpapers = std::move(snap.wallpapers);
             m_blurEnabled = snap.blurEnabled;
             m_animationsEnabled = snap.animationsEnabled;
+            m_startupSoundEnabled = snap.startupSoundEnabled;
             emit personalizationChanged();
         });
 }
@@ -2588,6 +2599,32 @@ void SystemBackend::setAnimationsEnabled(bool enabled)
     runDetached(QStringLiteral("qdbus6"), {QStringLiteral("org.kde.KWin"), QStringLiteral("/KWin"), QStringLiteral("reconfigure")});
     notifyStatus(enabled ? QStringLiteral("Desktop animations enabled") : QStringLiteral("Desktop animations reduced"));
     emit personalizationChanged();
+}
+
+void SystemBackend::setStartupSoundEnabled(bool enabled)
+{
+    m_startupSoundEnabled = enabled;
+    const QString confDir = QDir::homePath() + QStringLiteral("/.config/sourceless");
+    QDir().mkpath(confDir);
+    QFile f(confDir + QStringLiteral("/audio.conf"));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        f.write(enabled ? "startup_sound=true\n" : "startup_sound=false\n");
+        f.close();
+    }
+    notifyStatus(enabled ? QStringLiteral("Startup chime enabled") : QStringLiteral("Startup chime muted"));
+    emit personalizationChanged();
+}
+
+void SystemBackend::previewStartupSound()
+{
+    runDetached(QStringLiteral("/usr/bin/sourceless-startup-sound"), {QStringLiteral("--preview")});
+    notifyStatus(QStringLiteral("Playing SourceLess startup chime..."));
+}
+
+void SystemBackend::launchWelcomeCenter()
+{
+    runDetached(QStringLiteral("/usr/bin/sourceless-welcome"), {});
+    notifyStatus(QStringLiteral("Opening SourceLess Welcome Center..."));
 }
 
 // -----------------------------------------------------------------------------

@@ -1,9 +1,16 @@
 [General]
 ColorScheme=SourcelessGlass
 
-[Icons]
-Theme=SourcelessIcons
-
 [KDE]
 LookAndFeelPackage=org.sourceless.desktop
 widgetStyle=kvantum
+
+[Theme]
+name=SourcelessGlass
+
+[Icons]
+Theme=SourcelessIcons
+
+[ColorEffects:Inactive]
+Enable=false
+ChangeSelectionColor=false

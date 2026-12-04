@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=SourceLess Startup Sound
+Exec=/usr/bin/sourceless-startup-sound
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-phase=2

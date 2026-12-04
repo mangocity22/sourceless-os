@@ -113,6 +113,9 @@ mkdir -p /var/lib/sourceless-update /var/cache/sourceless-update
 chmod 755 /var/lib/sourceless-update /var/cache/sourceless-update 2>/dev/null || true
 chmod +x /usr/bin/sourceless-first-login.sh 2>/dev/null || true
 chmod +x /usr/bin/sourceless-fix-home.sh 2>/dev/null || true
+chmod 755 /usr/bin/sourceless-startup-sound /usr/bin/sourceless-welcome 2>/dev/null || true
+chmod 644 /etc/xdg/autostart/sourceless-startup-sound.desktop /usr/share/applications/sourceless-welcome.desktop 2>/dev/null || true
+chmod 644 /etc/xdg/plasma_workspace.notifyrc /etc/xdg/kcminputrc 2>/dev/null || true
 chmod +x /usr/bin/sourceless-support-dialog.py 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-installer-helper.py /usr/bin/sourceless-oobe.py /usr/bin/sourceless-oobe-apply /usr/bin/sourceless-direct-installer /usr/bin/sourceless-direct-installer-inner 2>/dev/null || true
 chmod 755 /etc/xdg/plasma-workspace/env/sourceless-vm-cursor.sh 2>/dev/null || true
@@ -127,6 +130,19 @@ fi
 systemctl --global mask kdeconnectd.service 2>/dev/null || true
 systemctl --global mask drkonqi-coredump-pickup.service drkonqi-coredump-launcher.socket 2>/dev/null || true
 rm -f /etc/xdg/autostart/*drkonqi*.desktop 2>/dev/null || true
+
+# Purge stock KDE initial setup & Konqi welcome center in favor of SourceLess OOBE & Welcome Center
+rpm -e --nodeps plasma-setup plasma-initial-setup plasma-welcome 2>/dev/null || true
+systemctl disable plasma-setup.service plasma-initial-setup.service 2>/dev/null || true
+systemctl mask plasma-setup.service plasma-initial-setup.service 2>/dev/null || true
+rm -f /etc/xdg/autostart/*plasma-welcome*.desktop /usr/share/applications/*plasma-welcome*.desktop 2>/dev/null || true
+cat << 'EOF' > /etc/xdg/plasma-welcomerc
+[General]
+ShowAtLogin=false
+LastSeenVersion=99.99.99
+EOF
+chmod 644 /etc/xdg/plasma-welcomerc 2>/dev/null || true
+cp -f /etc/xdg/plasma-welcomerc /etc/skel/.config/plasma-welcomerc 2>/dev/null || true
 
 if id "sourceless" &>/dev/null; then
     gpasswd -d sourceless wheel 2>/dev/null || true
@@ -661,6 +677,18 @@ if [ -d "$APPS_SRC" ]; then
                 [ -f "$APPS_SRC/plasmadiscover.svg" ] && cp -f "$APPS_SRC/plasmadiscover.svg" "$size_dir/org.kde.discover.svg" 2>/dev/null || true
             fi
         done
+    done
+fi
+
+SL_CUSTOM_APPS="/usr/share/icons/SourcelessIcons/scalable/apps"
+if [ -d "$SL_CUSTOM_APPS" ]; then
+    for icon_svg in sourceless-terminal-sandbox.svg sourceless-welcome.svg sourceless-emergency-terminal.svg sourceless-appimage-sandbox.svg org.kde.kinfocenter.svg com.github.tchx84.Flatseal.svg; do
+        if [ -f "$SL_CUSTOM_APPS/$icon_svg" ]; then
+            cp -f "$SL_CUSTOM_APPS/$icon_svg" "/usr/share/icons/hicolor/scalable/apps/$icon_svg" 2>/dev/null || true
+            for theme in breeze breeze-dark; do
+                [ -d "/usr/share/icons/$theme/apps/scalable" ] && cp -f "$SL_CUSTOM_APPS/$icon_svg" "/usr/share/icons/$theme/apps/scalable/$icon_svg" 2>/dev/null || true
+            done
+        fi
     done
 fi
 

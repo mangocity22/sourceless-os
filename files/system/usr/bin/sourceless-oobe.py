@@ -1,27 +1,43 @@
 #!/usr/bin/env python3
-"""SourceLess OS First-Boot OOBE (Windows-style initial user setup).
+"""SourceLess OS First-Boot OOBE (Obsidian & Cyber Glass Multi-Step Setup).
 
-Full-screen PyQt6 setup wizard matching LockScreenUi.qml aesthetics.
-Runs on first boot when /etc/sourceless/.oobe_completed does not exist,
-creates the user's standard account via /usr/bin/sourceless-oobe-apply,
-and hands off cleanly to the SDDM login screen.
+Full-screen PyQt6 setup wizard replacing stock KDE plasma-setup.
+Guides the user through:
+  01 Welcome      — Architectural overview & startup acoustic chime
+  02 Appearance   — Official SourceLess Theme & 4K Wallpaper selection
+  03 Account      — Personal workspace provisioning via /usr/bin/sourceless-oobe-apply
+Includes Restart and Shut Down controls in a bottom glass HUD footer.
 """
 
+import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 
-from PyQt6.QtCore import Qt, QThread, QTimer, QDateTime, pyqtSignal
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtCore import QDateTime, QPointF, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
 from PyQt6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
+    QProgressBar,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -56,40 +72,129 @@ LOGO_PATHS = [
     "/usr/share/sourceless/Resources/sourceless-team.png",
 ]
 
+THEMES = [
+    (
+        "SourcelessGlass",
+        "Liquid Glass",
+        "Obsidian blur with Violet & Lime accents",
+        ["#0E121F", "#6054F2", "#A7FF52"],
+    ),
+    (
+        "SourcelessAurora",
+        "Cyber Aurora",
+        "Midnight Ocean with Emerald & Cyan",
+        ["#08131D", "#14B8A6", "#38BDF8"],
+    ),
+    (
+        "SourcelessObsidian",
+        "Stealth Matte",
+        "Pure OLED carbon finish, zero blur",
+        ["#080A10", "#151926", "#E8ECFF"],
+    ),
+]
+
+
+def discover_wallpapers():
+    """Discover up to 4 curated SourceLess 4K wallpapers cleanly."""
+    candidates = []
+    wp_root = "/usr/share/wallpapers"
+    if not os.path.isdir(wp_root):
+        return candidates
+    preferred_order = [
+        "SourceLess",
+        "Sourceless-Cyber-Aurora",
+        "Sourceless-Dark-Carbon",
+        "Sourceless-Dark-Void",
+        "Sourceless-Dark-Minimal",
+        "Sourceless-Dark-Grid",
+    ]
+    dirs = [d for d in sorted(os.listdir(wp_root)) if not os.path.islink(os.path.join(wp_root, d))]
+    dirs.sort(key=lambda n: preferred_order.index(n) if n in preferred_order else 999)
+    for d in dirs:
+        base = os.path.join(wp_root, d)
+        for sub in ("contents/images_dark/3840x2160.*", "contents/images/3840x2160.*", "contents/images/*.*"):
+            matches = sorted(glob.glob(os.path.join(base, sub)))
+            if matches:
+                candidates.append((d.replace("-", " "), matches[0]))
+                break
+        if len(candidates) >= 4:
+            break
+    return candidates
+
+
+class CyberCanvas(QWidget):
+    """Paints deep obsidian space with layered aurora glows and subtle grid lines."""
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = self.width(), self.height()
+
+        bg = QLinearGradient(0, 0, w, h)
+        bg.setColorAt(0.0, QColor("#05070E"))
+        bg.setColorAt(0.55, QColor("#090C18"))
+        bg.setColorAt(1.0, QColor("#04060B"))
+        p.fillRect(0, 0, w, h, bg)
+
+        for cx, cy, r, col in [
+            (w * 0.18, h * 0.24, max(w, h) * 0.55, QColor(96, 84, 242, 62)),
+            (w * 0.84, h * 0.78, max(w, h) * 0.50, QColor(167, 255, 82, 30)),
+            (w * 0.76, h * 0.22, max(w, h) * 0.42, QColor(42, 195, 162, 42)),
+        ]:
+            rg = QRadialGradient(QPointF(cx, cy), r)
+            rg.setColorAt(0.0, col)
+            rg.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.fillRect(0, 0, w, h, rg)
+
+        p.setPen(QPen(QColor(232, 236, 255, 8), 1))
+        step = 48
+        for x in range(0, w, step):
+            p.drawLine(x, 0, x, h)
+        for y in range(0, h, step):
+            p.drawLine(0, y, w, y)
+        p.end()
+
 
 class ApplyWorker(QThread):
     """Runs root provisioning off the UI thread."""
 
     finished_signal = pyqtSignal(bool, str)
 
-    def __init__(self, fullname, username, hostname, password):
+    def __init__(self, fullname, username, hostname, password, theme_id, wallpaper_path):
         super().__init__()
         self.fullname = fullname
         self.username = username
         self.hostname = hostname
         self.password = password
+        self.theme_id = theme_id
+        self.wallpaper_path = wallpaper_path
 
     def run(self):
         try:
+            cmd = [
+                "sudo",
+                "-n",
+                "/usr/bin/sourceless-oobe-apply",
+                "--fullname",
+                self.fullname,
+                "--username",
+                self.username,
+                "--hostname",
+                self.hostname,
+                "--theme",
+                self.theme_id,
+            ]
+            if self.wallpaper_path:
+                cmd.extend(["--wallpaper", self.wallpaper_path])
             proc = subprocess.run(
-                [
-                    "sudo",
-                    "-n",
-                    "/usr/bin/sourceless-oobe-apply",
-                    "--fullname",
-                    self.fullname,
-                    "--username",
-                    self.username,
-                    "--hostname",
-                    self.hostname,
-                ],
+                cmd,
                 input=f"{self.password}\n",
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=35,
             )
             if proc.returncode == 0:
-                self.finished_signal.emit(True, "Workspace configured. Launching login screen...")
+                self.finished_signal.emit(True, "Workspace provisioned. Launching login screen...")
             else:
                 err = (proc.stderr or proc.stdout or "Provisioning failed.").strip()
                 self.finished_signal.emit(False, err)
@@ -98,13 +203,16 @@ class ApplyWorker(QThread):
 
 
 class SourcelessOOBEWindow(QMainWindow):
-    """Full-screen LockScreen-styled First-Boot OOBE window."""
+    """Full-screen Cyber Glass First-Boot OOBE wizard."""
 
     def __init__(self):
         super().__init__()
         self._username_edited = False
         self._setup_complete = False
         self._worker = None
+        self._selected_theme = "SourcelessGlass"
+        self._wallpapers = discover_wallpapers()
+        self._selected_wallpaper = self._wallpapers[0][1] if self._wallpapers else ""
 
         self.setWindowTitle("SourceLess OS — First-Boot Setup")
         self.setWindowFlags(
@@ -114,10 +222,25 @@ class SourcelessOOBEWindow(QMainWindow):
         self._build_ui()
         self._apply_styles()
         self._update_clock()
+        self._set_step(0)
 
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._update_clock)
         self._clock_timer.start(1000)
+
+        QTimer.singleShot(450, self._play_intro_chime)
+
+    def _play_intro_chime(self):
+        wav = "/usr/share/sounds/sourceless/startup.wav"
+        if not os.path.exists(wav):
+            return
+        for player in ("pw-play", "paplay", "aplay"):
+            if shutil.which(player):
+                try:
+                    subprocess.Popen([player, wav], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except Exception:
+                    pass
+                break
 
     def closeEvent(self, event):
         if not self._setup_complete:
@@ -140,32 +263,29 @@ class SourcelessOOBEWindow(QMainWindow):
         return None
 
     def _build_ui(self):
-        root = QWidget()
-        root.setObjectName("oobeCanvas")
+        root = CyberCanvas()
         self.setCentralWidget(root)
 
         outer = QVBoxLayout(root)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Top Cyber HUD Bar matching LockScreenUi.qml
+        # Top Cyber HUD Bar
         hud = QFrame()
         hud.setObjectName("cyberHud")
-        hud.setFixedHeight(54)
+        hud.setFixedHeight(56)
         hud_layout = QHBoxLayout(hud)
-        hud_layout.setContentsMargins(24, 0, 24, 0)
+        hud_layout.setContentsMargins(28, 0, 28, 0)
         hud_layout.setSpacing(12)
 
-        logo_label = QLabel()
         logo_path = self._find_logo()
+        logo_label = QLabel()
         if logo_path:
-            pix = QPixmap(logo_path).scaled(
-                24,
-                24,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
+            logo_label.setPixmap(
+                QPixmap(logo_path).scaled(
+                    26, 26, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                )
             )
-            logo_label.setPixmap(pix)
         hud_layout.addWidget(logo_label)
 
         brand_lbl = QLabel("SOURCELESS OS")
@@ -182,9 +302,19 @@ class SourcelessOOBEWindow(QMainWindow):
         dot.setFixedSize(8, 8)
         hud_layout.addWidget(dot)
 
-        sub_lbl = QLabel("FIRST BOOT // USER WORKSPACE SETUP")
+        sub_lbl = QLabel("FIRST BOOT // WORKSPACE INITIALIZATION")
         sub_lbl.setObjectName("hudSub")
         hud_layout.addWidget(sub_lbl)
+
+        hud_layout.addStretch(1)
+
+        # Step indicator pills in HUD
+        self._step_pills = []
+        for idx, label in enumerate(("01 WELCOME", "02 APPEARANCE", "03 ACCOUNT")):
+            pill = QLabel(label)
+            pill.setObjectName("stepPill")
+            self._step_pills.append(pill)
+            hud_layout.addWidget(pill)
 
         hud_layout.addStretch(1)
 
@@ -203,9 +333,9 @@ class SourcelessOOBEWindow(QMainWindow):
 
         outer.addWidget(hud)
 
-        # Centered Card Container
+        # Center Card Stage
         center_wrap = QVBoxLayout()
-        center_wrap.setContentsMargins(24, 24, 24, 24)
+        center_wrap.setContentsMargins(24, 20, 24, 20)
         center_wrap.addStretch(1)
 
         card_row = QHBoxLayout()
@@ -213,65 +343,322 @@ class SourcelessOOBEWindow(QMainWindow):
 
         card_border = QFrame()
         card_border.setObjectName("cardGradientBorder")
-        card_border.setFixedWidth(520)
+        card_border.setFixedWidth(680)
         border_layout = QVBoxLayout(card_border)
         border_layout.setContentsMargins(2, 2, 2, 2)
 
         card = QFrame()
         card.setObjectName("oobeCard")
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(34, 30, 34, 28)
-        card_layout.setSpacing(14)
+        card_layout.setContentsMargins(36, 30, 36, 30)
+        card_layout.setSpacing(0)
 
-        badge = QLabel("WELCOME TO SOURCELESS OS")
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_welcome_page(logo_path))
+        self.stack.addWidget(self._build_appearance_page())
+        self.stack.addWidget(self._build_account_page())
+        card_layout.addWidget(self.stack)
+
+        border_layout.addWidget(card)
+        card_row.addWidget(card_border)
+        card_row.addStretch(1)
+        center_wrap.addLayout(card_row)
+        center_wrap.addStretch(1)
+        outer.addLayout(center_wrap, stretch=1)
+
+        # Bottom Glass HUD Footer (Branding + Restart / Shut Down)
+        footer = QFrame()
+        footer.setObjectName("cyberFooter")
+        footer.setFixedHeight(54)
+        foot_layout = QHBoxLayout(footer)
+        foot_layout.setContentsMargins(28, 0, 28, 0)
+        foot_layout.setSpacing(12)
+
+        powered = QLabel("Powered by SourceLess Immutable Core  •  OSTree + Cosign + SELinux Enforcing")
+        powered.setObjectName("footerText")
+        foot_layout.addWidget(powered)
+        foot_layout.addStretch(1)
+
+        reboot_btn = QPushButton("Restart")
+        reboot_btn.setObjectName("powerBtn")
+        reboot_btn.setFixedHeight(34)
+        reboot_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reboot_btn.clicked.connect(lambda: self._power_action("--reboot", "Restart computer?"))
+        foot_layout.addWidget(reboot_btn)
+
+        poweroff_btn = QPushButton("Shut Down")
+        poweroff_btn.setObjectName("powerBtnDanger")
+        poweroff_btn.setFixedHeight(34)
+        poweroff_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        poweroff_btn.clicked.connect(lambda: self._power_action("--poweroff", "Shut down computer?"))
+        foot_layout.addWidget(poweroff_btn)
+
+        outer.addWidget(footer)
+
+    def _build_welcome_page(self, logo_path):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(16)
+
+        hero_row = QHBoxLayout()
+        hero_row.setSpacing(18)
+        emblem = QLabel()
+        if logo_path:
+            emblem.setPixmap(
+                QPixmap(logo_path).scaled(
+                    68, 68, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                )
+            )
+        hero_row.addWidget(emblem)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(6)
+        badge = QLabel("NEXT-GEN SECURE WORKSPACE")
         badge.setObjectName("welcomeBadge")
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        card_layout.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
+        title_col.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        title = QLabel("Welcome to SourceLess OS")
+        title.setObjectName("heroTitle")
+        title_col.addWidget(title)
+
+        sub = QLabel(
+            "An immutable Cyber-Glass desktop built for stability, verified privacy, "
+            "and safe isolated software workflows."
+        )
+        sub.setObjectName("cardDesc")
+        sub.setWordWrap(True)
+        title_col.addWidget(sub)
+        hero_row.addLayout(title_col, stretch=1)
+        lay.addLayout(hero_row)
+
+        lay.addSpacing(6)
+
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        features = [
+            ("Immutable Signed Core", "Read-only OSTree system image verified via Cosign cryptographic keys.", "#6054F2"),
+            ("Liquid Glass Desktop", "Hardware-accelerated translucent panels, custom icons, and 3 curated themes.", "#2AC3A2"),
+            ("Real-Time YARA Shield", "Live malware & infostealer scanning on downloads and locked privilege gates.", "#A7FF52"),
+            ("Ubuntu 24.04 CLI Sandbox", "Install packages freely inside an isolated container mapped only to ~/Sandbox.", "#38BDF8"),
+        ]
+        for idx, (ftitle, fdesc, accent) in enumerate(features):
+            box = QFrame()
+            box.setObjectName("featureBox")
+            box_lay = QVBoxLayout(box)
+            box_lay.setContentsMargins(16, 14, 16, 14)
+            box_lay.setSpacing(5)
+
+            bar = QFrame()
+            bar.setFixedSize(28, 3)
+            bar.setStyleSheet(f"background-color: {accent}; border-radius: 1px;")
+            box_lay.addWidget(bar)
+
+            t = QLabel(ftitle)
+            t.setObjectName("featureTitle")
+            d = QLabel(fdesc)
+            d.setObjectName("featureDesc")
+            d.setWordWrap(True)
+            box_lay.addWidget(t)
+            box_lay.addWidget(d)
+            grid.addWidget(box, idx // 2, idx % 2)
+        lay.addLayout(grid)
+
+        lay.addSpacing(8)
+
+        begin_btn = QPushButton("Begin Setup  →")
+        begin_btn.setObjectName("primaryBtn")
+        begin_btn.setFixedHeight(46)
+        begin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        begin_btn.clicked.connect(lambda: self._set_step(1))
+        lay.addWidget(begin_btn)
+        return page
+
+    def _build_appearance_page(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(14)
+
+        badge = QLabel("STEP 2 OF 3  •  PERSONALIZATION")
+        badge.setObjectName("welcomeBadge")
+        lay.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        title = QLabel("Choose Your Visual Style")
+        title.setObjectName("cardTitle")
+        lay.addWidget(title)
+
+        desc = QLabel("Select an official SourceLess system theme and backdrop. You can switch anytime in Control Center.")
+        desc.setObjectName("cardDesc")
+        desc.setWordWrap(True)
+        lay.addWidget(desc)
+
+        # Theme Cards
+        t_lbl = QLabel("System Theme")
+        t_lbl.setObjectName("fieldLabel")
+        lay.addWidget(t_lbl)
+
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(12)
+        self._theme_group = QButtonGroup(self)
+        self._theme_group.setExclusive(True)
+
+        for idx, (tid, tname, tdesc, swatches) in enumerate(THEMES):
+            btn = QPushButton()
+            btn.setObjectName("choiceCard")
+            btn.setCheckable(True)
+            btn.setChecked(tid == self._selected_theme)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setMinimumHeight(108)
+            btn_lay = QVBoxLayout(btn)
+            btn_lay.setContentsMargins(14, 12, 14, 12)
+            btn_lay.setSpacing(6)
+
+            sw_row = QHBoxLayout()
+            sw_row.setSpacing(6)
+            for col in swatches:
+                sw = QFrame()
+                sw.setFixedSize(16, 16)
+                sw.setStyleSheet(f"background-color: {col}; border-radius: 8px; border: 1px solid rgba(255,255,255,0.22);")
+                sw_row.addWidget(sw)
+            sw_row.addStretch(1)
+            btn_lay.addLayout(sw_row)
+
+            tl = QLabel(tname)
+            tl.setObjectName("featureTitle")
+            dl = QLabel(tdesc)
+            dl.setObjectName("featureDesc")
+            dl.setWordWrap(True)
+            btn_lay.addWidget(tl)
+            btn_lay.addWidget(dl)
+
+            self._theme_group.addButton(btn, idx)
+            btn.clicked.connect(lambda _chk, theme_id=tid: self._select_theme(theme_id))
+            theme_row.addWidget(btn)
+        lay.addLayout(theme_row)
+
+        # Wallpaper Strip
+        if self._wallpapers:
+            w_lbl = QLabel("4K Desktop Backdrop")
+            w_lbl.setObjectName("fieldLabel")
+            lay.addWidget(w_lbl)
+
+            wp_row = QHBoxLayout()
+            wp_row.setSpacing(10)
+            self._wp_group = QButtonGroup(self)
+            self._wp_group.setExclusive(True)
+            for idx, (wname, wpath) in enumerate(self._wallpapers):
+                wbtn = QPushButton()
+                wbtn.setObjectName("choiceCard")
+                wbtn.setCheckable(True)
+                wbtn.setChecked(wpath == self._selected_wallpaper)
+                wbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+                wbtn.setFixedHeight(96)
+                wl = QVBoxLayout(wbtn)
+                wl.setContentsMargins(6, 6, 6, 6)
+                wl.setSpacing(4)
+
+                thumb = QLabel()
+                thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                pix = QPixmap(wpath)
+                if not pix.isNull():
+                    thumb.setPixmap(
+                        pix.scaled(132, 60, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                    )
+                wl.addWidget(thumb)
+
+                cap = QLabel(wname)
+                cap.setObjectName("featureDesc")
+                cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                wl.addWidget(cap)
+
+                self._wp_group.addButton(wbtn, idx)
+                wbtn.clicked.connect(lambda _chk, wp=wpath: self._select_wallpaper(wp))
+                wp_row.addWidget(wbtn)
+            lay.addLayout(wp_row)
+
+        lay.addSpacing(8)
+        nav = QHBoxLayout()
+        nav.setSpacing(12)
+        back_btn = QPushButton("← Back")
+        back_btn.setObjectName("secondaryBtn")
+        back_btn.setFixedHeight(44)
+        back_btn.setFixedWidth(130)
+        back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        back_btn.clicked.connect(lambda: self._set_step(0))
+
+        next_btn = QPushButton("Continue  →")
+        next_btn.setObjectName("primaryBtn")
+        next_btn.setFixedHeight(44)
+        next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        next_btn.clicked.connect(lambda: self._set_step(2))
+
+        nav.addWidget(back_btn)
+        nav.addWidget(next_btn, stretch=1)
+        lay.addLayout(nav)
+        return page
+
+    def _build_account_page(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+
+        badge = QLabel("STEP 3 OF 3  •  LOCAL WORKSPACE")
+        badge.setObjectName("welcomeBadge")
+        lay.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
 
         title = QLabel("Create Your Account")
         title.setObjectName("cardTitle")
-        card_layout.addWidget(title)
+        lay.addWidget(title)
 
         desc = QLabel(
             "Configure your personal workspace before entering SourceLess OS. "
-            "Administrative root access remains locked unless explicitly enabled by Support."
+            "Administrative privileges stay protected unless explicitly authorized by Support."
         )
         desc.setObjectName("cardDesc")
         desc.setWordWrap(True)
-        card_layout.addWidget(desc)
+        lay.addWidget(desc)
 
-        card_layout.addSpacing(4)
+        lay.addSpacing(2)
 
-        self.fullname_input = self._add_field(
-            card_layout, "Full Name", "e.g. Alex Mercer"
-        )
+        row_top = QHBoxLayout()
+        row_top.setSpacing(12)
+        col_fn = QVBoxLayout()
+        col_fn.setSpacing(4)
+        self.fullname_input = self._add_field(col_fn, "Full Name", "e.g. Alex Mercer")
         self.fullname_input.textChanged.connect(self._on_fullname_changed)
 
-        self.username_input = self._add_field(
-            card_layout, "Username", "lowercase letters, digits, '-' or '_'"
-        )
+        col_un = QVBoxLayout()
+        col_un.setSpacing(4)
+        self.username_input = self._add_field(col_un, "Username", "lowercase letters, digits, '-' or '_'")
         self.username_input.textEdited.connect(self._on_username_edited)
 
+        row_top.addLayout(col_fn, stretch=1)
+        row_top.addLayout(col_un, stretch=1)
+        lay.addLayout(row_top)
+
         self.hostname_input = self._add_field(
-            card_layout, "Device Name (Hostname)", "sourceless-pc", default_val="sourceless-pc"
+            lay, "Device Name (Hostname)", "sourceless-pc", default_val="sourceless-pc"
         )
 
         pw_row = QHBoxLayout()
         pw_row.setSpacing(12)
 
         pw_col = QVBoxLayout()
-        pw_col.setSpacing(5)
+        pw_col.setSpacing(4)
         pw_lbl = QLabel("Password (min 6 chars)")
         pw_lbl.setObjectName("fieldLabel")
         self.password_input = QLineEdit()
         self.password_input.setObjectName("oobeInput")
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.password_input.setPlaceholderText("Enter password")
+        self.password_input.textChanged.connect(self._update_password_strength)
         pw_col.addWidget(pw_lbl)
         pw_col.addWidget(self.password_input)
 
         cf_col = QVBoxLayout()
-        cf_col.setSpacing(5)
+        cf_col.setSpacing(4)
         cf_lbl = QLabel("Confirm Password")
         cf_lbl.setObjectName("fieldLabel")
         self.confirm_input = QLineEdit()
@@ -284,39 +671,58 @@ class SourcelessOOBEWindow(QMainWindow):
 
         pw_row.addLayout(pw_col)
         pw_row.addLayout(cf_col)
-        card_layout.addLayout(pw_row)
+        lay.addLayout(pw_row)
+
+        # Password Strength + Show Toggle Row
+        strength_row = QHBoxLayout()
+        strength_row.setSpacing(10)
+        self.strength_bar = QProgressBar()
+        self.strength_bar.setObjectName("strengthBar")
+        self.strength_bar.setRange(0, 100)
+        self.strength_bar.setValue(0)
+        self.strength_bar.setTextVisible(False)
+        self.strength_bar.setFixedHeight(6)
+        self.strength_lbl = QLabel("Strength: Empty")
+        self.strength_lbl.setObjectName("featureDesc")
 
         self.show_pw_btn = QPushButton("Show Passwords")
         self.show_pw_btn.setObjectName("ghostBtn")
         self.show_pw_btn.setCheckable(True)
+        self.show_pw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.show_pw_btn.toggled.connect(self._toggle_password_visibility)
-        card_layout.addWidget(self.show_pw_btn, alignment=Qt.AlignmentFlag.AlignRight)
+
+        strength_row.addWidget(self.strength_bar, stretch=1)
+        strength_row.addWidget(self.strength_lbl)
+        strength_row.addStretch(1)
+        strength_row.addWidget(self.show_pw_btn)
+        lay.addLayout(strength_row)
 
         self.status_lbl = QLabel("")
         self.status_lbl.setObjectName("statusError")
         self.status_lbl.setWordWrap(True)
         self.status_lbl.hide()
-        card_layout.addWidget(self.status_lbl)
+        lay.addWidget(self.status_lbl)
 
-        self.submit_btn = QPushButton("Complete Setup & Continue")
+        lay.addSpacing(4)
+        nav = QHBoxLayout()
+        nav.setSpacing(12)
+        self.back_acct_btn = QPushButton("← Back")
+        self.back_acct_btn.setObjectName("secondaryBtn")
+        self.back_acct_btn.setFixedHeight(44)
+        self.back_acct_btn.setFixedWidth(130)
+        self.back_acct_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_acct_btn.clicked.connect(lambda: self._set_step(1))
+
+        self.submit_btn = QPushButton("Complete Setup & Launch Desktop")
         self.submit_btn.setObjectName("primaryBtn")
         self.submit_btn.setFixedHeight(44)
         self.submit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.submit_btn.clicked.connect(self._handle_submit)
-        card_layout.addWidget(self.submit_btn)
 
-        sec_note = QLabel("Standard User Account  |  Support Unlock: sudo sourceless-unlock")
-        sec_note.setObjectName("secNote")
-        sec_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        card_layout.addWidget(sec_note)
-
-        border_layout.addWidget(card)
-        card_row.addWidget(card_border)
-        card_row.addStretch(1)
-
-        center_wrap.addLayout(card_row)
-        center_wrap.addStretch(1)
-        outer.addLayout(center_wrap, stretch=1)
+        nav.addWidget(self.back_acct_btn)
+        nav.addWidget(self.submit_btn, stretch=1)
+        lay.addLayout(nav)
+        return page
 
     def _add_field(self, parent_layout, label_text, placeholder, default_val=""):
         lbl = QLabel(label_text)
@@ -330,15 +736,70 @@ class SourcelessOOBEWindow(QMainWindow):
         parent_layout.addWidget(inp)
         return inp
 
+    def _set_step(self, idx):
+        self.stack.setCurrentIndex(idx)
+        for i, pill in enumerate(self._step_pills):
+            pill.setProperty("state", "active" if i == idx else ("done" if i < idx else "pending"))
+            pill.style().unpolish(pill)
+            pill.style().polish(pill)
+        if idx == 2:
+            self.fullname_input.setFocus()
+
+    def _select_theme(self, theme_id):
+        self._selected_theme = theme_id
+
+    def _select_wallpaper(self, wallpaper_path):
+        self._selected_wallpaper = wallpaper_path
+
+    def _update_password_strength(self, pw):
+        score = 0
+        if len(pw) >= 6:
+            score += 30
+        if len(pw) >= 10:
+            score += 20
+        if any(c.isupper() for c in pw) and any(c.islower() for c in pw):
+            score += 20
+        if any(c.isdigit() for c in pw):
+            score += 15
+        if any(not c.isalnum() for c in pw):
+            score += 15
+        score = min(100, score)
+        self.strength_bar.setValue(score)
+        if not pw:
+            color, txt = "#5E6687", "Strength: Empty"
+        elif score < 40:
+            color, txt = "#F2546D", "Too Short"
+        elif score < 70:
+            color, txt = "#F5A623", "Fair"
+        elif score < 90:
+            color, txt = "#2AC3A2", "Strong"
+        else:
+            color, txt = "#A7FF52", "Fortress"
+        self.strength_bar.setStyleSheet(
+            f"QProgressBar {{ background-color: rgba(255,255,255,0.08); border-radius: 3px; }}"
+            f"QProgressBar::chunk {{ background-color: {color}; border-radius: 3px; }}"
+        )
+        self.strength_lbl.setText(txt)
+        self.strength_lbl.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 700;")
+
+    def _power_action(self, flag, prompt):
+        res = QMessageBox.question(self, "Power Confirmation", prompt, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if res == QMessageBox.StandardButton.Yes:
+            try:
+                subprocess.run(["sudo", "-n", "/usr/bin/sourceless-oobe-apply", flag], timeout=10)
+            except Exception:
+                pass
+
     def _apply_styles(self):
         self.setStyleSheet(
             """
-            #oobeCanvas {
-                background-color: #090B12;
-            }
             #cyberHud {
-                background-color: #0D101B;
-                border-bottom: 1px solid rgba(115, 104, 247, 0.35);
+                background-color: rgba(11, 14, 24, 0.88);
+                border-bottom: 1px solid rgba(115, 104, 247, 0.32);
+            }
+            #cyberFooter {
+                background-color: rgba(11, 14, 24, 0.88);
+                border-top: 1px solid rgba(255, 255, 255, 0.08);
             }
             #hudBrand {
                 color: #E8ECFF;
@@ -347,43 +808,68 @@ class SourcelessOOBEWindow(QMainWindow):
                 letter-spacing: 2px;
             }
             #hudSep {
-                background-color: rgba(148, 155, 192, 0.3);
+                background-color: rgba(148, 155, 192, 0.28);
             }
             #hudDot {
                 background-color: #A7FF52;
                 border-radius: 4px;
             }
-            #hudSub, #hudDate {
+            #hudSub, #hudDate, #footerText {
                 color: #949BC0;
                 font-size: 11px;
                 font-weight: 600;
-                letter-spacing: 1.4px;
+                letter-spacing: 1.2px;
             }
             #hudClock {
                 color: #E8ECFF;
                 font-size: 13px;
                 font-weight: 700;
             }
+            #stepPill {
+                padding: 4px 11px;
+                border-radius: 999px;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 1px;
+                color: #7D85AA;
+                background-color: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+            }
+            #stepPill[state="active"] {
+                color: #070B12;
+                background-color: #A7FF52;
+                border: 1px solid #A7FF52;
+            }
+            #stepPill[state="done"] {
+                color: #2AC3A2;
+                background-color: rgba(42, 195, 162, 0.14);
+                border: 1px solid rgba(42, 195, 162, 0.45);
+            }
             #cardGradientBorder {
-                border-radius: 20px;
+                border-radius: 22px;
                 background: qlineargradient(
                     x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #A7FF52, stop:0.5 #6E62FF, stop:1 #6054F2
+                    stop:0 #A7FF52, stop:0.5 #6054F2, stop:1 #2AC3A2
                 );
             }
             #oobeCard {
-                background-color: #111524;
-                border-radius: 18px;
+                background-color: #0E121F;
+                border-radius: 20px;
             }
             #welcomeBadge {
                 color: #A7FF52;
-                background-color: rgba(167, 255, 82, 0.14);
+                background-color: rgba(167, 255, 82, 0.13);
                 border: 1px solid rgba(167, 255, 82, 0.38);
                 border-radius: 999px;
                 padding: 4px 12px;
                 font-size: 10px;
                 font-weight: 700;
-                letter-spacing: 1.5px;
+                letter-spacing: 1.4px;
+            }
+            #heroTitle {
+                color: #E8ECFF;
+                font-size: 27px;
+                font-weight: 800;
             }
             #cardTitle {
                 color: #E8ECFF;
@@ -394,15 +880,43 @@ class SourcelessOOBEWindow(QMainWindow):
                 color: #949BC0;
                 font-size: 12px;
             }
+            #featureBox {
+                background-color: rgba(20, 25, 42, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.09);
+                border-radius: 12px;
+            }
+            #featureTitle {
+                color: #E8ECFF;
+                font-size: 13px;
+                font-weight: 700;
+            }
+            #featureDesc {
+                color: #949BC0;
+                font-size: 11px;
+            }
+            #choiceCard {
+                background-color: rgba(20, 25, 42, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.10);
+                border-radius: 12px;
+                text-align: left;
+            }
+            #choiceCard:hover {
+                border: 1px solid rgba(115, 104, 247, 0.70);
+                background-color: rgba(28, 35, 58, 0.92);
+            }
+            #choiceCard:checked {
+                border: 2px solid #A7FF52;
+                background-color: rgba(96, 84, 242, 0.18);
+            }
             #fieldLabel {
                 color: #E8ECFF;
                 font-size: 12px;
                 font-weight: 600;
             }
             #oobeInput {
-                background-color: #0A0D16;
+                background-color: #090C15;
                 border: 1px solid rgba(148, 155, 192, 0.28);
-                border-radius: 8px;
+                border-radius: 9px;
                 padding: 9px 12px;
                 color: #E8ECFF;
                 font-size: 13px;
@@ -412,7 +926,7 @@ class SourcelessOOBEWindow(QMainWindow):
             }
             #primaryBtn {
                 background-color: #6054F2;
-                border: 1px solid rgba(167, 255, 82, 0.3);
+                border: 1px solid rgba(167, 255, 82, 0.35);
                 border-radius: 10px;
                 color: #FFFFFF;
                 font-size: 14px;
@@ -424,6 +938,31 @@ class SourcelessOOBEWindow(QMainWindow):
             #primaryBtn:disabled {
                 background-color: rgba(96, 84, 242, 0.45);
                 color: rgba(255, 255, 255, 0.6);
+            }
+            #secondaryBtn, #powerBtn {
+                background-color: rgba(255, 255, 255, 0.06);
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                border-radius: 10px;
+                color: #E8ECFF;
+                font-size: 13px;
+                font-weight: 600;
+                padding: 0 16px;
+            }
+            #secondaryBtn:hover, #powerBtn:hover {
+                background-color: rgba(255, 255, 255, 0.12);
+            }
+            #powerBtnDanger {
+                background-color: rgba(242, 84, 109, 0.14);
+                border: 1px solid rgba(242, 84, 109, 0.42);
+                border-radius: 10px;
+                color: #FF8DA1;
+                font-size: 13px;
+                font-weight: 600;
+                padding: 0 16px;
+            }
+            #powerBtnDanger:hover {
+                background-color: rgba(242, 84, 109, 0.28);
+                color: #FFFFFF;
             }
             #ghostBtn {
                 background: transparent;
@@ -441,11 +980,6 @@ class SourcelessOOBEWindow(QMainWindow):
                 color: #A7FF52;
                 font-size: 12px;
                 font-weight: 600;
-            }
-            #secNote {
-                color: #949BC0;
-                font-size: 11px;
-                padding-top: 4px;
             }
             """
         )
@@ -512,10 +1046,18 @@ class SourcelessOOBEWindow(QMainWindow):
 
         fullname, username, hostname, pw = payload
         self.submit_btn.setEnabled(False)
+        self.back_acct_btn.setEnabled(False)
         self.submit_btn.setText("Provisioning Workspace...")
-        self._show_status("Applying account configuration...", is_error=False)
+        self._show_status("Applying account and theme configuration...", is_error=False)
 
-        self._worker = ApplyWorker(fullname, username, hostname, pw)
+        self._worker = ApplyWorker(
+            fullname,
+            username,
+            hostname,
+            pw,
+            self._selected_theme,
+            self._selected_wallpaper,
+        )
         self._worker.finished_signal.connect(self._on_apply_finished)
         self._worker.start()
 
@@ -526,7 +1068,8 @@ class SourcelessOOBEWindow(QMainWindow):
             QTimer.singleShot(1200, self.close)
         else:
             self.submit_btn.setEnabled(True)
-            self.submit_btn.setText("Complete Setup & Continue")
+            self.back_acct_btn.setEnabled(True)
+            self.submit_btn.setText("Complete Setup & Launch Desktop")
             self._show_status(f"Setup failed: {message}", is_error=True)
 
 

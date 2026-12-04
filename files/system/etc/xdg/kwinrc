@@ -1,6 +1,6 @@
 [Effect-blur]
-BlurStrength=5
-NoiseStrength=0
+BlurStrength=10
+NoiseStrength=1
 
 [Plugins]
 blurEnabled=true

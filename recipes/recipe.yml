@@ -122,9 +122,10 @@ modules:
         - flatpak-add-fedora-repos.service
         - plasmalogin.service
 
-  # 6. Execute post-install lockdown, theme cleanup, and native Control Center compilation scripts
+  # 6. Generate audio/theme assets, apply lockdown, purge upstream themes, and compile Control Center
   - type: script
     scripts:
+      - generate-sourceless-assets.sh
       - setup-permissions.sh
       - clean-default-themes.sh
       - build-control-center.sh

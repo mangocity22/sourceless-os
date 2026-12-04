@@ -58,7 +58,7 @@ immutability=1
 plugin=org.kde.plasma.icontasks
 
 [Containments][2][Applets][5][Configuration][General]
-launchers=preferred://filemanager,preferred://browser
+launchers=applications:sourceless-control-center.desktop,preferred://filemanager,preferred://browser,applications:sourceless-terminal-sandbox.desktop,applications:org.kde.discover.desktop
 
 [Containments][2][Applets][6]
 immutability=1
@@ -144,10 +144,10 @@ plugin=org.kde.plasma.vault
 
 [Containments][2][Applets][7][General]
 extraItems=org.kde.kdeconnect,org.kde.plasma.vault,org.kde.kscreen,org.kde.plasma.battery,org.kde.plasma.bluetooth,org.kde.plasma.brightness,org.kde.plasma.cameraindicator,org.kde.plasma.clipboard,org.kde.plasma.devicenotifier,org.kde.plasma.keyboardindicator,org.kde.plasma.keyboardlayout,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.networkmanagement,org.kde.plasma.notifications,org.kde.plasma.printmanager,org.kde.plasma.volume,org.kde.plasma.weather
-hiddenItems=org.kde.plasma.clipboard,org.kde.plasma.brightness,org.kde.plasma.devicenotifier,org.kde.plasma.notifications
+hiddenItems=org.kde.plasma.clipboard,org.kde.plasma.brightness,org.kde.plasma.devicenotifier
 knownItems=org.kde.kdeconnect,org.kde.plasma.vault,org.kde.kscreen,org.kde.plasma.battery,org.kde.plasma.bluetooth,org.kde.plasma.brightness,org.kde.plasma.cameraindicator,org.kde.plasma.clipboard,org.kde.plasma.devicenotifier,org.kde.plasma.keyboardindicator,org.kde.plasma.keyboardlayout,org.kde.plasma.manage-inputmethod,org.kde.plasma.mediacontroller,org.kde.plasma.networkmanagement,org.kde.plasma.notifications,org.kde.plasma.printmanager,org.kde.plasma.volume,org.kde.plasma.weather
 scaleIconsToFit=false
-shownItems=org.kde.plasma.networkmanagement,org.kde.plasma.volume
+shownItems=org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.notifications
 
 [Containments][2][General]
 AppletOrder=3;4;5;6;7;22

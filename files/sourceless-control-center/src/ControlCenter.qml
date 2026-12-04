@@ -66,6 +66,10 @@ ApplicationWindow {
           keywords: "animations transitions motion smooth workspace effects animatii tranzitii" },
         { title: "Reset Taskbar & Desktop Layout", subtitle: "Personalization • Visual Effects", pageIdx: 4, sectionKey: "effects", iconName: "personalization",
           keywords: "taskbar dock start menu panel layout reset restore default bara meniu" },
+        { title: "Startup Sound & Login Chime", subtitle: "Personalization • Acoustics", pageIdx: 4, sectionKey: "effects", iconName: "audio-speakers",
+          keywords: "startup sound chime audio login sound sunet pornire" },
+        { title: "SourceLess Welcome Tour", subtitle: "Personalization • Onboarding", pageIdx: 4, sectionKey: "effects", iconName: "home",
+          keywords: "welcome tour onboarding guide tutorial" },
 
         // System (Page 1)
         { title: "SourceLess OS Update (Windows Update)", subtitle: "System • OS Updates", pageIdx: 1, sectionKey: "os-update", iconName: "system",
@@ -2980,6 +2984,43 @@ ApplicationWindow {
                                 ActionButton {
                                     labelText: "Restore Layout"
                                     onTriggered: backend.resetDesktopLayout()
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: root.borderSubtle }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+                                ColumnLayout {
+                                    spacing: 2
+                                    Label { text: "Startup Sound Chime"; color: root.textMain; font.pixelSize: 14; font.bold: true }
+                                    Label { text: "Play the Obsidian Crystal chime automatically after signing in"; color: root.textMuted; font.pixelSize: 12 }
+                                }
+                                Item { Layout.fillWidth: true }
+                                ActionButton {
+                                    labelText: "Preview Chime"
+                                    onTriggered: backend.previewStartupSound()
+                                }
+                                WinSwitch {
+                                    checkedState: backend ? backend.startupSoundEnabled : true
+                                    onToggled: function(val) { backend.setStartupSoundEnabled(val) }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: root.borderSubtle }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    spacing: 2
+                                    Label { text: "SourceLess Welcome Center"; color: root.textMain; font.pixelSize: 14; font.bold: true }
+                                    Label { text: "Launch the interactive tour of security layers, Terminal Sandbox, and themes"; color: root.textMuted; font.pixelSize: 12 }
+                                }
+                                Item { Layout.fillWidth: true }
+                                ActionButton {
+                                    labelText: "Open Welcome Tour"
+                                    onTriggered: backend.launchWelcomeCenter()
                                 }
                             }
                         }

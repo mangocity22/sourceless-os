@@ -1,0 +1,62 @@
+#!/usr/bin/bash
+# SourceLess OS Startup Chime Player
+# Plays the custom studio startup chime on desktop login unless disabled in ~/.config/sourceless/audio.conf.
+
+set -u
+
+SOUND_FILE="/usr/share/sounds/sourceless/startup.wav"
+AUDIO_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/sourceless/audio.conf"
+PREVIEW_MODE=0
+
+if [ "${1:-}" = "--preview" ]; then
+    PREVIEW_MODE=1
+fi
+
+play_audio_file() {
+    local target="$1"
+    if [ ! -f "$target" ]; then
+        return 1
+    fi
+    if command -v pw-play >/dev/null 2>&1; then
+        pw-play "$target" >/dev/null 2>&1 && return 0
+    fi
+    if command -v paplay >/dev/null 2>&1; then
+        paplay "$target" >/dev/null 2>&1 && return 0
+    fi
+    if command -v aplay >/dev/null 2>&1; then
+        aplay -q "$target" >/dev/null 2>&1 && return 0
+    fi
+    return 1
+}
+
+if [ "$PREVIEW_MODE" -eq 1 ]; then
+    play_audio_file "$SOUND_FILE"
+    exit $?
+fi
+
+CURRENT_USER="$(id -un 2>/dev/null || true)"
+if [ "$CURRENT_USER" = "sourceless-setup" ] || grep -qw "liveinst" /proc/cmdline 2>/dev/null; then
+    exit 0
+fi
+
+if [ -f "$AUDIO_CONF" ] && grep -Eq '^\s*startup_sound\s*=\s*false\b' "$AUDIO_CONF" 2>/dev/null; then
+    exit 0
+fi
+
+if [ ! -f "$SOUND_FILE" ]; then
+    exit 0
+fi
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+waited=0
+while [ "$waited" -lt 15 ]; do
+    if pgrep -x plasmashell >/dev/null 2>&1 && { [ -S "${RUNTIME_DIR}/pipewire-0" ] || [ -S "${RUNTIME_DIR}/pulse/native" ]; }; then
+        break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+
+sleep 0.6
+play_audio_file "$SOUND_FILE" >/dev/null 2>&1 || true
+exit 0
