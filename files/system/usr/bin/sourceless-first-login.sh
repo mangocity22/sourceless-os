@@ -9,10 +9,11 @@ fi
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sourceless"
 MARKER="$STATE_DIR/first-login.done"
 DESIGN_V3_MARKER="$STATE_DIR/design-v3.done"
+DESIGN_V4_MARKER="$STATE_DIR/design-v4.done"
 
 mkdir -p "$STATE_DIR"
 
-if [[ -f "$MARKER" && -f "$DESIGN_V3_MARKER" ]]; then
+if [[ -f "$MARKER" && -f "$DESIGN_V3_MARKER" && -f "$DESIGN_V4_MARKER" ]]; then
     exit 0
 fi
 
@@ -117,6 +118,124 @@ EOF
     if [ -x /usr/bin/sourceless-welcome ]; then
         /usr/bin/sourceless-welcome --autostart >/dev/null 2>&1 &
     fi
+fi
+
+# One-time migration for Frosted Bento Icons + Modern Dolphin & Window Frame (v4)
+if [[ ! -f "$DESIGN_V4_MARKER" ]]; then
+    ACTIVE_THEME="SourcelessGlass"
+    if [ -f "$HOME/.config/plasmarc" ]; then
+        DETECTED_THEME="$(grep -m1 '^name=' "$HOME/.config/plasmarc" 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')"
+        [ -n "$DETECTED_THEME" ] && ACTIVE_THEME="$DETECTED_THEME"
+    fi
+
+    ICON_THEME="SourcelessIcons"
+    case "$ACTIVE_THEME" in
+        SourcelessLunaria) ICON_THEME="SourcelessIcons-Lunaria" ;;
+        SourcelessCrimson) ICON_THEME="SourcelessIcons-Crimson" ;;
+        SourcelessAurora) ICON_THEME="SourcelessIcons-Aurora" ;;
+        SourcelessSolaris) ICON_THEME="SourcelessIcons-Solaris" ;;
+        SourcelessObsidian) ICON_THEME="SourcelessIcons-Obsidian" ;;
+    esac
+    [ -d "/usr/share/icons/${ICON_THEME}" ] || ICON_THEME="SourcelessIcons"
+
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file "$HOME/.config/kdeglobals" --group Icons --key Theme "$ICON_THEME" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key BrowseThroughArchives "true" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key GlobalViewProps "true" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key RememberOpenedTabs "false" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key ShowFullPath "false" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key ShowSelectionToggle "false" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key ShowSpaceInfo "false" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key ShowStatusBar "false" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group General --key ShowZoomSlider "false" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group IconsMode --key IconSize "64" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group IconsMode --key PreviewSize "64" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group IconsMode --key MaximumTextLines "2" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group IconsMode --key TextWidthIndex "2" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group PlacesPanel --key IconSize "22" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group MainWindow --key MenuBar "Disabled" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group MainWindow --key ToolBarsMovable "Disabled" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group MainWindow --group "Toolbar mainToolBar" --key IconSize "22" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/dolphinrc" --group MainWindow --group "Toolbar mainToolBar" --key ToolButtonStyle "IconOnly" 2>/dev/null || true
+    fi
+
+    if [ -x /usr/libexec/plasma-changeicons ]; then
+        /usr/libexec/plasma-changeicons "$ICON_THEME" >/dev/null 2>&1 || true
+    fi
+    if command -v dbus-send >/dev/null 2>&1; then
+        dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:4 int32:0 >/dev/null 2>&1 || true
+    fi
+
+    for gtk_sub in gtk-3.0 gtk-4.0; do
+        mkdir -p "$HOME/.config/${gtk_sub}"
+        if [ "$ACTIVE_THEME" = "SourcelessLunaria" ]; then
+            printf '[Settings]\ngtk-application-prefer-dark-theme=0\ngtk-theme-name=Breeze\ngtk-icon-theme-name=%s\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n' "$ICON_THEME" > "$HOME/.config/${gtk_sub}/settings.ini"
+        else
+            printf '[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-theme-name=Breeze-Dark\ngtk-icon-theme-name=%s\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n' "$ICON_THEME" > "$HOME/.config/${gtk_sub}/settings.ini"
+        fi
+    done
+
+    mkdir -p "$HOME/.local/share"
+    cat << EOF > "$HOME/.local/share/user-places.xbel"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xbel>
+<xbel xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" xmlns:kdepriv="http://www.kde.org/kdepriv" xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">
+ <bookmark href="file://${HOME}">
+  <title>Home</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="user-home"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/0</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${HOME}/Desktop">
+  <title>Desktop</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="user-desktop"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/1</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${HOME}/Documents">
+  <title>Documents</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-documents"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/2</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${HOME}/Downloads">
+  <title>Downloads</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-download"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/3</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${HOME}/Pictures">
+  <title>Pictures</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-pictures"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/4</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${HOME}/Music">
+  <title>Music</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-music"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/5</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${HOME}/Videos">
+  <title>Videos</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-videos"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/6</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${HOME}/Sandbox">
+  <title>Sandbox</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-sandbox"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/7</ID></metadata></info>
+ </bookmark>
+ <bookmark href="trash:/">
+  <title>Trash</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="user-trash"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/8</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="remote:/">
+  <title>Network</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-network"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/9</ID><isSystemItem>true</isSystemItem><isHidden>true</isHidden></metadata></info>
+ </bookmark>
+ <bookmark href="recentlyused:/files">
+  <title>Recent Files</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="document-open-recent"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/10</ID><isSystemItem>true</isSystemItem><isHidden>true</isHidden></metadata></info>
+ </bookmark>
+ <bookmark href="recentlyused:/locations">
+  <title>Recent Locations</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-recent"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/11</ID><isSystemItem>true</isSystemItem><isHidden>true</isHidden></metadata></info>
+ </bookmark>
+</xbel>
+EOF
+
+    if [[ -n "$QDBUS" ]]; then
+        "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    fi
+
+    touch "$DESIGN_V4_MARKER"
 fi
 
 exit 0

@@ -2292,101 +2292,101 @@
        fill="#6054f2" />
   </g>
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      height="4"
      width="8"
      y="966.51001"
      x="53.412998"
      id="itemview-pressed-top" />
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      height="4"
      width="8"
      y="978.51001"
      x="53.412998"
      id="itemview-pressed-bottom" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      d="m 53.413,970.51 h 8 v 8 h -8 z"
      id="itemview-pressed" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      d="m 61.413,966.51 c 4,0 4,4 4,4 h -4 z"
      id="itemview-pressed-topright" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      d="m 61.413,978.51 h 4 c 0,0 0,4 -4,4 z"
      id="itemview-pressed-bottomright" />
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      height="8"
      width="4"
      y="970.51001"
      x="61.412998"
      id="itemview-pressed-right" />
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      height="8"
      width="4"
      y="970.51001"
      x="49.412998"
      id="itemview-pressed-left" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      d="m 53.413,966.51 v 4 h -4 c 0,0 0,-4 4,-4 z"
      id="itemview-pressed-topleft" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.28;fill:#6054f2"
      d="m 49.413,978.51 h 4 v 4 c -4,0 -4,-4 -4,-4 z"
      id="itemview-pressed-bottomleft" />
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      height="4"
      width="8"
      y="966.51001"
      x="72.413002"
      id="itemview-toggled-top" />
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      height="4"
      width="8"
      y="978.51001"
      x="72.413002"
      id="itemview-toggled-bottom" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      d="m 72.413,970.51 h 8 v 8 h -8 z"
      id="itemview-toggled" />
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      height="8"
      width="4"
      y="970.51001"
      x="80.413002"
      id="itemview-toggled-right" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      inkscape:connector-curvature="0"
      d="m 80.413,966.51 c 4,0 4,4 4,4 h -4 z"
      id="itemview-toggled-topright" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      inkscape:connector-curvature="0"
      d="m 80.413,978.51 h 4 c 0,0 0,4 -4,4 z"
      id="itemview-toggled-bottomright" />
   <rect
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      height="8"
      width="4"
      y="970.51001"
      x="68.413002"
      id="itemview-toggled-left" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      d="m 72.413,966.51 v 4 h -4 c 0,0 0,-4 4,-4 z"
      id="itemview-toggled-topleft" />
   <path
-     style="fill:#6054f2"
+     style="opacity:0.20;fill:#6054f2"
      inkscape:connector-curvature="0"
      d="m 68.413,978.51 h 4 v 4 c -4,0 -4,-4 -4,-4 z"
      id="itemview-toggled-bottomleft" />

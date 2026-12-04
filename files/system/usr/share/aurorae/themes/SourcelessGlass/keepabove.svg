@@ -1,28 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="110" height="22" viewBox="0 0 110 22">
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="24" viewBox="0 0 120 24">
   <g id="active-center" transform="translate(0,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#FFFFFF" fill-opacity="0.08" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="0.9"/>
-    <path d="M7.5,12.8 L11,9.0 L14.5,12.8" fill="none" stroke="#D5DCFA" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <path d="M8.0,13.8 L12,9.8 L16.0,13.8" fill="none" stroke="#D5DCFA" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <g id="hover-center" transform="translate(22,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#7368F7"/>
-    <path d="M7.5,12.8 L11,9.0 L14.5,12.8" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <g id="hover-center" transform="translate(24,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <circle cx="12" cy="12" r="10" fill="#FFFFFF" fill-opacity="0.14"/>
+    <path d="M8.0,13.8 L12,9.8 L16.0,13.8" fill="none" stroke="#D5DCFA" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <g id="pressed-center" transform="translate(44,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#6054F2"/>
-    <path d="M7.5,12.8 L11,9.0 L14.5,12.8" fill="none" stroke="#A7FF52" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <g id="pressed-center" transform="translate(48,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <circle cx="12" cy="12" r="10" fill="#FFFFFF" fill-opacity="0.22"/>
+    <path d="M8.0,13.8 L12,9.8 L16.0,13.8" fill="none" stroke="#D5DCFA" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <g id="inactive-center" transform="translate(66,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#FFFFFF" fill-opacity="0.04"/>
-    <path d="M7.5,12.8 L11,9.0 L14.5,12.8" fill="none" stroke="#6E7699" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g id="inactive-center" transform="translate(72,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <path d="M8.0,13.8 L12,9.8 L16.0,13.8" fill="none" stroke="#6E7699" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <g id="deactivated-center" transform="translate(88,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#FFFFFF" fill-opacity="0.03"/>
-    <path d="M7.5,12.8 L11,9.0 L14.5,12.8" fill="none" stroke="#535A78" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g id="deactivated-center" transform="translate(96,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <path d="M8.0,13.8 L12,9.8 L16.0,13.8" fill="none" stroke="#535A78" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

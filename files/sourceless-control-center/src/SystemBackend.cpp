@@ -2582,6 +2582,26 @@ static QString findPairedWallpaperForTheme(const QString &themeId)
     return {};
 }
 
+static QString iconThemeForTheme(const QString &themeId)
+{
+    QString candidate = QStringLiteral("SourcelessIcons");
+    if (themeId == QStringLiteral("SourcelessLunaria")) {
+        candidate = QStringLiteral("SourcelessIcons-Lunaria");
+    } else if (themeId == QStringLiteral("SourcelessCrimson")) {
+        candidate = QStringLiteral("SourcelessIcons-Crimson");
+    } else if (themeId == QStringLiteral("SourcelessAurora")) {
+        candidate = QStringLiteral("SourcelessIcons-Aurora");
+    } else if (themeId == QStringLiteral("SourcelessSolaris")) {
+        candidate = QStringLiteral("SourcelessIcons-Solaris");
+    } else if (themeId == QStringLiteral("SourcelessObsidian")) {
+        candidate = QStringLiteral("SourcelessIcons-Obsidian");
+    }
+    if (QDir(QStringLiteral("/usr/share/icons/") + candidate).exists()) {
+        return candidate;
+    }
+    return QStringLiteral("SourcelessIcons");
+}
+
 void SystemBackend::applyTheme(const QString &themeId)
 {
     if (themeId.isEmpty()) {
@@ -2651,7 +2671,22 @@ void SystemBackend::applyTheme(const QString &themeId)
                  QStringLiteral("__aurorae__svg__") + themeId});
         }
 
-        // Sync GTK3/GTK4 light vs dark preference so Chromium/Discover/Flatpaks match
+        // Switch Frosted Bento icon pack to match active theme
+        const QString iconTheme = iconThemeForTheme(themeId);
+        QProcess::execute(QStringLiteral("kwriteconfig6"),
+            {QStringLiteral("--file"), QStringLiteral("kdeglobals"),
+             QStringLiteral("--group"), QStringLiteral("Icons"),
+             QStringLiteral("--key"), QStringLiteral("Theme"),
+             iconTheme});
+        if (QFileInfo::exists(QStringLiteral("/usr/libexec/plasma-changeicons"))) {
+            QProcess::execute(QStringLiteral("/usr/libexec/plasma-changeicons"), {iconTheme});
+        }
+        QProcess::startDetached(QStringLiteral("dbus-send"),
+            {QStringLiteral("--session"), QStringLiteral("--type=signal"),
+             QStringLiteral("/KGlobalSettings"), QStringLiteral("org.kde.KGlobalSettings.notifyChange"),
+             QStringLiteral("int32:4"), QStringLiteral("int32:0")});
+
+        // Sync GTK3/GTK4 light vs dark preference and icon pack
         const bool isLight = (themeId == QStringLiteral("SourcelessLunaria"));
         const QStringList gtkSubs = {QStringLiteral("/.config/gtk-3.0"), QStringLiteral("/.config/gtk-4.0")};
         for (const QString &gtkSub : gtkSubs) {
@@ -2661,7 +2696,8 @@ void SystemBackend::applyTheme(const QString &themeId)
                 QByteArray body = "[Settings]\n";
                 body += isLight ? "gtk-application-prefer-dark-theme=0\ngtk-theme-name=Breeze\n"
                                 : "gtk-application-prefer-dark-theme=1\ngtk-theme-name=Breeze-Dark\n";
-                body += "gtk-icon-theme-name=SourcelessIcons\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n";
+                body += QByteArray("gtk-icon-theme-name=") + iconTheme.toUtf8()
+                      + "\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n";
                 gf.write(body);
                 gf.close();
             }

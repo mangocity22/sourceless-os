@@ -1,28 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="110" height="22" viewBox="0 0 110 22">
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="24" viewBox="0 0 120 24">
   <g id="active-center" transform="translate(0,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#FFFFFF" fill-opacity="0.08" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="0.9"/>
-    <circle cx="11" cy="11" r="2.6" fill="#D5DCFA"/>
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <circle cx="12" cy="12" r="2.8" fill="#D5DCFA"/>
   </g>
-  <g id="hover-center" transform="translate(22,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#7368F7"/>
-    <circle cx="11" cy="11" r="2.8" fill="#FFFFFF"/>
+  <g id="hover-center" transform="translate(24,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <circle cx="12" cy="12" r="10" fill="#FFFFFF" fill-opacity="0.14"/>
+    <circle cx="12" cy="12" r="2.9" fill="#D5DCFA"/>
   </g>
-  <g id="pressed-center" transform="translate(44,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#6054F2"/>
-    <circle cx="11" cy="11" r="2.8" fill="#A7FF52"/>
+  <g id="pressed-center" transform="translate(48,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <circle cx="12" cy="12" r="10" fill="#FFFFFF" fill-opacity="0.22"/>
+    <circle cx="12" cy="12" r="2.9" fill="#D5DCFA"/>
   </g>
-  <g id="inactive-center" transform="translate(66,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#FFFFFF" fill-opacity="0.04"/>
-    <circle cx="11" cy="11" r="2.4" fill="#6E7699"/>
+  <g id="inactive-center" transform="translate(72,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <circle cx="12" cy="12" r="2.5" fill="#6E7699"/>
   </g>
-  <g id="deactivated-center" transform="translate(88,0)">
-    <rect x="0" y="0" width="22" height="22" fill="none"/>
-    <circle cx="11" cy="11" r="8.5" fill="#FFFFFF" fill-opacity="0.03"/>
-    <circle cx="11" cy="11" r="2.4" fill="#535A78"/>
+  <g id="deactivated-center" transform="translate(96,0)">
+    <rect x="0" y="0" width="24" height="24" fill="none"/>
+    <circle cx="12" cy="12" r="2.5" fill="#535A78"/>
   </g>
 </svg>

@@ -101,7 +101,7 @@ USER_HOME="/var/home/${USERNAME}"
 mkdir -p "${USER_HOME}/.config/Kvantum"
 cp -a /etc/skel/. "${USER_HOME}/" 2>/dev/null || true
 
-for xdg_file in kscreenlockerrc kdeglobals plasmarc kwinrc; do
+for xdg_file in kscreenlockerrc kdeglobals plasmarc kwinrc dolphinrc; do
     if [ -f "/etc/xdg/${xdg_file}" ]; then
         cp -f "/etc/xdg/${xdg_file}" "${USER_HOME}/.config/${xdg_file}"
     fi
@@ -111,10 +111,21 @@ if [ -f /etc/xdg/Kvantum/kvantum.kvconfig ]; then
     cp -f /etc/xdg/Kvantum/kvantum.kvconfig "${USER_HOME}/.config/Kvantum/kvantum.kvconfig"
 fi
 
+ICON_THEME="SourcelessIcons"
+case "$THEME_VAL" in
+    SourcelessLunaria) ICON_THEME="SourcelessIcons-Lunaria" ;;
+    SourcelessCrimson) ICON_THEME="SourcelessIcons-Crimson" ;;
+    SourcelessAurora) ICON_THEME="SourcelessIcons-Aurora" ;;
+    SourcelessSolaris) ICON_THEME="SourcelessIcons-Solaris" ;;
+    SourcelessObsidian) ICON_THEME="SourcelessIcons-Obsidian" ;;
+esac
+[ -d "/usr/share/icons/${ICON_THEME}" ] || ICON_THEME="SourcelessIcons"
+
 # Apply OOBE-selected SourceLess theme & wallpaper preference
 if command -v kwriteconfig6 >/dev/null 2>&1; then
     kwriteconfig6 --file "${USER_HOME}/.config/plasmarc" --group Theme --key name "$THEME_VAL" 2>/dev/null || true
     kwriteconfig6 --file "${USER_HOME}/.config/kdeglobals" --group General --key ColorScheme "$THEME_VAL" 2>/dev/null || true
+    kwriteconfig6 --file "${USER_HOME}/.config/kdeglobals" --group Icons --key Theme "$ICON_THEME" 2>/dev/null || true
     kwriteconfig6 --file "${USER_HOME}/.config/Kvantum/kvantum.kvconfig" --group General --key theme "$THEME_VAL" 2>/dev/null || true
     kwriteconfig6 --file "${USER_HOME}/.config/kwinrc" --group org.kde.kdecoration2 --key theme "__aurorae__svg__${THEME_VAL}" 2>/dev/null || true
     if [ "$THEME_VAL" = "SourcelessObsidian" ]; then
@@ -124,12 +135,70 @@ if command -v kwriteconfig6 >/dev/null 2>&1; then
     fi
 fi
 
-if [ "$THEME_VAL" = "SourcelessLunaria" ]; then
-    for gtk_sub in gtk-3.0 gtk-4.0; do
-        mkdir -p "${USER_HOME}/.config/${gtk_sub}"
-        printf '[Settings]\ngtk-application-prefer-dark-theme=0\ngtk-theme-name=Breeze\ngtk-icon-theme-name=SourcelessIcons\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n' > "${USER_HOME}/.config/${gtk_sub}/settings.ini"
-    done
-fi
+for gtk_sub in gtk-3.0 gtk-4.0; do
+    mkdir -p "${USER_HOME}/.config/${gtk_sub}"
+    if [ "$THEME_VAL" = "SourcelessLunaria" ]; then
+        printf '[Settings]\ngtk-application-prefer-dark-theme=0\ngtk-theme-name=Breeze\ngtk-icon-theme-name=%s\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n' "$ICON_THEME" > "${USER_HOME}/.config/${gtk_sub}/settings.ini"
+    else
+        printf '[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-theme-name=Breeze-Dark\ngtk-icon-theme-name=%s\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n' "$ICON_THEME" > "${USER_HOME}/.config/${gtk_sub}/settings.ini"
+    fi
+done
+
+mkdir -p "${USER_HOME}/.local/share"
+cat << EOF > "${USER_HOME}/.local/share/user-places.xbel"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xbel>
+<xbel xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" xmlns:kdepriv="http://www.kde.org/kdepriv" xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">
+ <bookmark href="file://${USER_HOME}">
+  <title>Home</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="user-home"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/0</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${USER_HOME}/Desktop">
+  <title>Desktop</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="user-desktop"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/1</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${USER_HOME}/Documents">
+  <title>Documents</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-documents"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/2</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${USER_HOME}/Downloads">
+  <title>Downloads</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-download"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/3</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${USER_HOME}/Pictures">
+  <title>Pictures</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-pictures"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/4</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${USER_HOME}/Music">
+  <title>Music</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-music"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/5</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${USER_HOME}/Videos">
+  <title>Videos</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-videos"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/6</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="file://${USER_HOME}/Sandbox">
+  <title>Sandbox</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-sandbox"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/7</ID></metadata></info>
+ </bookmark>
+ <bookmark href="trash:/">
+  <title>Trash</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="user-trash"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/8</ID><isSystemItem>true</isSystemItem></metadata></info>
+ </bookmark>
+ <bookmark href="remote:/">
+  <title>Network</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-network"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/9</ID><isSystemItem>true</isSystemItem><isHidden>true</isHidden></metadata></info>
+ </bookmark>
+ <bookmark href="recentlyused:/files">
+  <title>Recent Files</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="document-open-recent"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/10</ID><isSystemItem>true</isSystemItem><isHidden>true</isHidden></metadata></info>
+ </bookmark>
+ <bookmark href="recentlyused:/locations">
+  <title>Recent Locations</title>
+  <info><metadata owner="http://freedesktop.org"><bookmark:icon name="folder-recent"/></metadata><metadata owner="http://www.kde.org"><ID>1700000000/11</ID><isSystemItem>true</isSystemItem><isHidden>true</isHidden></metadata></info>
+ </bookmark>
+</xbel>
+EOF
 
 if [ -n "$WALLPAPER_VAL" ] && [ -f "$WALLPAPER_VAL" ]; then
     case "$WALLPAPER_VAL" in

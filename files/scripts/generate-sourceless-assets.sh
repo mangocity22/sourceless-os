@@ -223,6 +223,10 @@ LUNARIA_REMAP = [
      "Frosted Alabaster daylight glass with Royal Sapphire & Sky Cyan accents (Light • GPU Blur)"),
     ("respect_darkness=true", "respect_darkness=false"),
     ("opaque_colors=false", "opaque_colors=false"),
+    ("opacity:0.90;fill:#0f121e", "opacity:0.97;fill:#eef2fa"),
+    ("opacity:0.86;fill:#0f121e", "opacity:0.95;fill:#eef2fa"),
+    ('fill="#FFFFFF" fill-opacity="0.14"', 'fill="#161C30" fill-opacity="0.10"'),
+    ('fill="#FFFFFF" fill-opacity="0.22"', 'fill="#161C30" fill-opacity="0.17"'),
     ('fill="#0C101C" fill-opacity="0.64"', 'fill="#F4F7FD" fill-opacity="0.78"'),
     ('fill="#101420" fill-opacity="0.62"', 'fill="#F6F9FF" fill-opacity="0.82"'),
     ('fill="#ffffff" fill-opacity="0.07"', 'fill="#161C30" fill-opacity="0.06"'),
@@ -400,6 +404,8 @@ OBSIDIAN_REMAP = [
     ("blurring=true", "blurring=false"),
     ("popup_blurring=true", "popup_blurring=false"),
     ("blur_translucent=true", "blur_translucent=false"),
+    ("opacity:0.90;fill:#0f121e", "opacity:0.99;fill:#050609"),
+    ("opacity:0.86;fill:#0f121e", "opacity:0.97;fill:#050609"),
     ('fill-opacity="0.64"', 'fill-opacity="0.98"'),
     ('fill-opacity="0.62"', 'fill-opacity="0.98"'),
     ('fill-opacity="0.88"', 'fill-opacity="0.99"'),
@@ -647,4 +653,367 @@ try:
     print("[Sourceless] Rendered 6 theme previews & 4 bespoke 4K wallpapers.")
 except Exception as exc:
     print(f"[Sourceless] Warning: headless PyQt6 image rendering skipped: {exc}")
+
+
+# -----------------------------------------------------------------------------
+# Part D: Generate 6 Theme-Matched "Frosted Bento" Icon Packs
+# -----------------------------------------------------------------------------
+def render_bento_folder(pal, glyph_kind, stroke_w=2.1):
+    t1, t2 = pal["tab"]
+    p1, p2 = pal["pocket"]
+    r1, r2 = pal["rim"]
+    sheet = pal["sheet"]
+    sheet_op = pal["sheet_op"]
+    sheen_op = pal["sheen_op"]
+    glyph = pal["glyph"]
+    acc = pal["accent"]
+
+    glyph_svg = ""
+    if glyph_kind in ("folder", "inode-directory"):
+        glyph_svg = f'<rect x="24" y="37" width="16" height="3" rx="1.5" fill="{glyph}" fill-opacity="0.34"/>'
+    elif glyph_kind in ("user-home", "folder-home"):
+        glyph_svg = (
+            f'<path d="M32,30.2 L40.5,37.4 V45.2 C40.5,46.1 39.8,46.8 38.9,46.8 H34.8 V41.0 H29.2 V46.8 '
+            f'H25.1 C24.2,46.8 23.5,46.1 23.5,45.2 V37.4 Z" '
+            f'fill="none" stroke="{glyph}" stroke-width="{stroke_w}" stroke-linejoin="round" stroke-linecap="round"/>'
+        )
+    elif glyph_kind in ("folder-desktop", "user-desktop"):
+        glyph_svg = (
+            f'<rect x="22" y="30.5" width="20" height="12.5" rx="2.4" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<path d="M27.5,46.8 H36.5 M32,43 V46.8" stroke="{glyph}" stroke-width="{stroke_w}" stroke-linecap="round"/>'
+        )
+    elif glyph_kind == "folder-documents":
+        glyph_svg = (
+            f'<rect x="24.5" y="29.8" width="15" height="17.2" rx="2.3" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<path d="M28,35.2 H36 M28,39.2 H36 M28,43.2 H33" stroke="{glyph}" stroke-width="{max(1.7, stroke_w - 0.2):.1f}" stroke-linecap="round"/>'
+        )
+    elif glyph_kind == "folder-download":
+        glyph_svg = (
+            f'<path d="M32,30 V41.2 M27.2,36.8 L32,41.8 L36.8,36.8 M24,45.8 H40" '
+            f'fill="none" stroke="{glyph}" stroke-width="{stroke_w}" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+    elif glyph_kind == "folder-music":
+        glyph_svg = (
+            f'<path d="M29,42.5 V32.2 L38.5,30.4 V40.5" fill="none" stroke="{glyph}" stroke-width="{stroke_w}" stroke-linecap="round" stroke-linejoin="round"/>'
+            f'<circle cx="26.5" cy="43.5" r="2.7" fill="{glyph}"/>'
+            f'<circle cx="36" cy="41.5" r="2.7" fill="{glyph}"/>'
+        )
+    elif glyph_kind == "folder-pictures":
+        glyph_svg = (
+            f'<rect x="22.5" y="30.8" width="19" height="15.2" rx="2.6" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<circle cx="27.5" cy="35.6" r="1.7" fill="{glyph}"/>'
+            f'<path d="M24.2,44 L30.2,38.4 L34.2,42 L37,39.4 L40.2,44" fill="none" stroke="{glyph}" stroke-width="{max(1.7, stroke_w - 0.2):.1f}" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+    elif glyph_kind == "folder-videos":
+        glyph_svg = (
+            f'<rect x="22.5" y="30.8" width="19" height="15.2" rx="2.6" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<polygon points="29.5,34.8 36.8,38.4 29.5,42" fill="{glyph}"/>'
+        )
+    elif glyph_kind in ("folder-public", "folder-publicshare"):
+        glyph_svg = (
+            f'<circle cx="29" cy="34.5" r="3" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<path d="M23.5,45.5 C23.5,41.8 25.8,39.8 29,39.8 C32.2,39.8 34.5,41.8 34.5,45.5" fill="none" stroke="{glyph}" stroke-width="{stroke_w}" stroke-linecap="round"/>'
+            f'<circle cx="37.2" cy="35.6" r="2.2" fill="none" stroke="{glyph}" stroke-width="{max(1.6, stroke_w - 0.3):.1f}"/>'
+            f'<path d="M36.5,40.4 C38.8,40.8 40.5,42.6 40.5,45.5" fill="none" stroke="{glyph}" stroke-width="{max(1.6, stroke_w - 0.3):.1f}" stroke-linecap="round"/>'
+        )
+    elif glyph_kind == "folder-sandbox":
+        glyph_svg = (
+            f'<path d="M24,33.8 L29.5,38.5 L24,43.2 M32,43.2 H39.5" '
+            f'fill="none" stroke="{acc}" stroke-width="{stroke_w + 0.3:.1f}" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+    elif glyph_kind == "folder-templates":
+        glyph_svg = (
+            f'<rect x="23.5" y="30.8" width="17" height="15.2" rx="2.4" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<path d="M23.5,36.2 H40.5 M30.5,36.2 V46" stroke="{glyph}" stroke-width="{max(1.7, stroke_w - 0.2):.1f}" stroke-linecap="round"/>'
+        )
+    elif glyph_kind in ("folder-recent", "document-open-recent"):
+        glyph_svg = (
+            f'<circle cx="32" cy="38.5" r="7.5" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<path d="M32,34.4 V38.8 L35.2,41" fill="none" stroke="{glyph}" stroke-width="{stroke_w}" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+    elif glyph_kind in ("folder-network", "network-workgroup"):
+        glyph_svg = (
+            f'<circle cx="32" cy="38.5" r="7.5" fill="none" stroke="{glyph}" stroke-width="{stroke_w}"/>'
+            f'<ellipse cx="32" cy="38.5" rx="3.4" ry="7.5" fill="none" stroke="{glyph}" stroke-width="{max(1.5, stroke_w - 0.4):.1f}"/>'
+            f'<line x1="24.8" y1="38.5" x2="39.2" y2="38.5" stroke="{glyph}" stroke-width="{max(1.5, stroke_w - 0.4):.1f}"/>'
+        )
+
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="ft" x1="8" y1="10" x2="54" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{t1}"/>
+      <stop offset="1" stop-color="{t2}"/>
+    </linearGradient>
+    <linearGradient id="fp" x1="10" y1="23" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{p1}" stop-opacity="0.93"/>
+      <stop offset="1" stop-color="{p2}" stop-opacity="0.97"/>
+    </linearGradient>
+    <linearGradient id="fr" x1="8" y1="23" x2="56" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{r1}" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="{r2}" stop-opacity="0.34"/>
+    </linearGradient>
+  </defs>
+  <path d="M8,16 C8,12.7 10.7,10 14,10 H25.2 C27.4,10 29.4,11 30.6,12.7 L33.2,16 H50 C53.3,16 56,18.7 56,22 V46.5 C56,50.6 52.6,54 48.5,54 H15.5 C11.4,54 8,50.6 8,46.5 Z" fill="url(#ft)"/>
+  <rect x="13" y="18.2" width="38" height="14" rx="3" fill="{sheet}" fill-opacity="{sheet_op}"/>
+  <rect x="6" y="23" width="52" height="31" rx="8.5" fill="url(#fp)" stroke="url(#fr)" stroke-width="1.2"/>
+  <line x1="14" y1="24.2" x2="50" y2="24.2" stroke="#FFFFFF" stroke-opacity="{sheen_op}" stroke-width="1.1" stroke-linecap="round"/>
+  {glyph_svg}
+</svg>
+"""
+
+
+def render_bento_trash(pal, full=False):
+    p1, p2 = pal["pocket"]
+    r1, r2 = pal["rim"]
+    glyph = pal["glyph"]
+    acc = pal["accent"]
+    fill_badge = (
+        f'<rect x="20" y="19" width="24" height="7" rx="3" fill="{acc}" fill-opacity="0.82"/>'
+        f'<circle cx="28" cy="18" r="3" fill="{glyph}" fill-opacity="0.72"/>'
+        f'<circle cx="37" cy="19" r="2.5" fill="{acc}" fill-opacity="0.9"/>'
+    ) if full else ""
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="tr-b" x1="14" y1="18" x2="50" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{p1}" stop-opacity="0.90"/>
+      <stop offset="1" stop-color="{p2}" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="tr-r" x1="14" y1="18" x2="50" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{r1}" stop-opacity="0.80"/>
+      <stop offset="1" stop-color="{r2}" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+  {fill_badge}
+  <path d="M25.5,13.5 C25.5,11.6 27,10 29,10 H35 C37,10 38.5,11.6 38.5,13.5 V15.5 H25.5 Z" fill="none" stroke="{r1}" stroke-opacity="0.85" stroke-width="2.1"/>
+  <rect x="13" y="15.5" width="38" height="4.8" rx="2.4" fill="url(#tr-b)" stroke="url(#tr-r)" stroke-width="1"/>
+  <path d="M17,22.5 H47 L44.4,49.5 C44.1,52.6 41.5,55 38.4,55 H25.6 C22.5,55 19.9,52.6 19.6,49.5 Z" fill="url(#tr-b)" stroke="url(#tr-r)" stroke-width="1.2"/>
+  <path d="M26,29.5 L26.8,47 M32,29.5 V47 M38,29.5 L37.2,47" stroke="{glyph}" stroke-opacity="0.82" stroke-width="2.1" stroke-linecap="round"/>
+</svg>
+"""
+
+
+def render_bento_drive(pal, removable=False):
+    t1, t2 = pal["tab"]
+    p1, p2 = pal["pocket"]
+    r1, r2 = pal["rim"]
+    acc = pal["accent"]
+    glyph = pal["glyph"]
+    sub = (
+        f'<path d="M25,29 L32,22 L39,29 M32,22 V35" fill="none" stroke="{glyph}" stroke-opacity="0.88" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
+        if removable else
+        f'<rect x="17" y="21" width="30" height="4" rx="2" fill="{glyph}" fill-opacity="0.22"/>'
+        f'<rect x="17" y="29" width="18" height="3" rx="1.5" fill="{glyph}" fill-opacity="0.16"/>'
+    )
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="dr-f" x1="10" y1="12" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{p1}" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="{t2}" stop-opacity="0.97"/>
+    </linearGradient>
+    <linearGradient id="dr-r" x1="10" y1="12" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{r1}" stop-opacity="0.80"/>
+      <stop offset="1" stop-color="{r2}" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+  <rect x="11" y="12" width="42" height="40" rx="8.5" fill="url(#dr-f)" stroke="url(#dr-r)" stroke-width="1.3"/>
+  {sub}
+  <rect x="12.5" y="40.5" width="39" height="10" rx="5.5" fill="{t1}" fill-opacity="0.68"/>
+  <circle cx="44" cy="45.5" r="2.3" fill="{acc}"/>
+  <rect x="18" y="44.2" width="16" height="2.6" rx="1.3" fill="{glyph}" fill-opacity="0.55"/>
+</svg>
+"""
+
+
+def render_bento_app_icon(pal):
+    t1, t2 = pal["tab"]
+    p1, p2 = pal["pocket"]
+    r1, r2 = pal["rim"]
+    sheet = pal["sheet"]
+    acc = pal["accent"]
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="ap-bg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{t1}"/>
+      <stop offset="1" stop-color="{t2}"/>
+    </linearGradient>
+    <linearGradient id="ap-pk" x1="12" y1="24" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{p1}" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="{p2}" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="ap-rm" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="{r1}" stop-opacity="0.88"/>
+      <stop offset="1" stop-color="{r2}" stop-opacity="0.40"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="54" height="54" rx="14" fill="url(#ap-bg)" stroke="url(#ap-rm)" stroke-width="1.4"/>
+  <path d="M13,20 C13,17.2 15.2,15 18,15 H27.2 C29,15 30.6,15.8 31.6,17.2 L33.6,20 H46 C48.8,20 51,22.2 51,25 V44 C51,47.3 48.3,50 45,50 H19 C15.7,50 13,47.3 13,44 Z" fill="{sheet}" fill-opacity="0.22"/>
+  <rect x="16" y="21.5" width="32" height="10" rx="2.5" fill="{sheet}" fill-opacity="0.86"/>
+  <rect x="11.5" y="25.5" width="41" height="24.5" rx="7" fill="url(#ap-pk)" stroke="{r1}" stroke-opacity="0.65" stroke-width="1.1"/>
+  <rect x="26" y="36" width="12" height="3.2" rx="1.6" fill="{acc}"/>
+</svg>
+"""
+
+
+ICON_PALETTES = {
+    "SourcelessIcons": {
+        "name": "Sourceless Icons",
+        "inherits": "breeze-dark,breeze,hicolor",
+        "tab": ("#4F46E5", "#2E2878"),
+        "pocket": ("#818CF8", "#4F46E5"),
+        "rim": ("#E0E7FF", "#6366F1"),
+        "sheet": "#EEF2FF",
+        "sheet_op": "0.86",
+        "sheen_op": "0.34",
+        "glyph": "#FFFFFF",
+        "accent": "#A7FF52",
+    },
+    "SourcelessIcons-Lunaria": {
+        "name": "Sourceless Icons Lunaria Light",
+        "inherits": "SourcelessIcons,breeze,hicolor",
+        "tab": ("#4F46E5", "#3730A3"),
+        "pocket": ("#38BDF8", "#4F46E5"),
+        "rim": ("#FFFFFF", "#0EA5E9"),
+        "sheet": "#FFFFFF",
+        "sheet_op": "0.95",
+        "sheen_op": "0.52",
+        "glyph": "#FFFFFF",
+        "accent": "#FDE047",
+    },
+    "SourcelessIcons-Crimson": {
+        "name": "Sourceless Icons Crimson",
+        "inherits": "SourcelessIcons,breeze-dark,breeze,hicolor",
+        "tab": ("#BE123C", "#6E0B26"),
+        "pocket": ("#FB7185", "#E11D48"),
+        "rim": ("#FFE4E6", "#FB923C"),
+        "sheet": "#FFF1F2",
+        "sheet_op": "0.86",
+        "sheen_op": "0.34",
+        "glyph": "#FFFFFF",
+        "accent": "#FBBF24",
+    },
+    "SourcelessIcons-Aurora": {
+        "name": "Sourceless Icons Aurora",
+        "inherits": "SourcelessIcons,breeze-dark,breeze,hicolor",
+        "tab": ("#047857", "#064032"),
+        "pocket": ("#34D399", "#059669"),
+        "rim": ("#D1FAE5", "#22D3EE"),
+        "sheet": "#ECFDF5",
+        "sheet_op": "0.86",
+        "sheen_op": "0.34",
+        "glyph": "#FFFFFF",
+        "accent": "#22D3EE",
+    },
+    "SourcelessIcons-Solaris": {
+        "name": "Sourceless Icons Solaris",
+        "inherits": "SourcelessIcons,breeze-dark,breeze,hicolor",
+        "tab": ("#B45309", "#692E06"),
+        "pocket": ("#FBBF24", "#D97706"),
+        "rim": ("#FEF3C7", "#FDE047"),
+        "sheet": "#FFFBEB",
+        "sheet_op": "0.88",
+        "sheen_op": "0.36",
+        "glyph": "#FFFFFF",
+        "accent": "#FDE047",
+    },
+    "SourcelessIcons-Obsidian": {
+        "name": "Sourceless Icons Obsidian",
+        "inherits": "SourcelessIcons,breeze-dark,breeze,hicolor",
+        "tab": ("#141C2B", "#070B12"),
+        "pocket": ("#1E293B", "#0B1120"),
+        "rim": ("#7DD3FC", "#38BDF8"),
+        "sheet": "#94A3B8",
+        "sheet_op": "0.52",
+        "sheen_op": "0.28",
+        "glyph": "#E0F2FE",
+        "accent": "#38BDF8",
+    },
+}
+
+FOLDER_NAMES = [
+    "folder",
+    "inode-directory",
+    "folder-desktop",
+    "user-desktop",
+    "folder-documents",
+    "folder-download",
+    "folder-home",
+    "user-home",
+    "folder-music",
+    "folder-pictures",
+    "folder-public",
+    "folder-publicshare",
+    "folder-recent",
+    "document-open-recent",
+    "folder-sandbox",
+    "folder-templates",
+    "folder-videos",
+    "folder-network",
+    "network-workgroup",
+]
+
+
+def build_all_icon_themes(icons_root_str="/usr/share/icons"):
+    icons_root = pathlib.Path(icons_root_str)
+    for pack_id, pal in ICON_PALETTES.items():
+        pack_dir = icons_root / pack_id
+        pack_dir.mkdir(parents=True, exist_ok=True)
+        index_txt = (
+            "[Icon Theme]\n"
+            f"Name={pal['name']}\n"
+            "Comment=SourceLess Frosted Bento Icons\n"
+            f"Inherits={pal['inherits']}\n"
+            "Directories=places/16,places/22,places/32,places/48,places/64,places/96,"
+            "devices/16,devices/22,devices/64,scalable/apps,status/22\n\n"
+            "[status/22]\nSize=22\nContext=Status\nType=Scalable\nMinSize=16\nMaxSize=256\n\n"
+        )
+        for sz in (16, 22, 32, 48, 64, 96):
+            index_txt += f"[places/{sz}]\nSize={sz}\nContext=Places\nType=Scalable\nMinSize=16\nMaxSize=512\n\n"
+        for sz in (16, 22, 64):
+            index_txt += f"[devices/{sz}]\nSize={sz}\nContext=Devices\nType=Scalable\nMinSize=16\nMaxSize=512\n\n"
+        index_txt += "[scalable/apps]\nSize=48\nContext=Applications\nType=Scalable\nMinSize=16\nMaxSize=512\n"
+        (pack_dir / "index.theme").write_text(index_txt, encoding="utf-8")
+
+        for sz in (16, 22, 32, 48, 64, 96):
+            pdir = pack_dir / "places" / str(sz)
+            pdir.mkdir(parents=True, exist_ok=True)
+            sw = 2.6 if sz <= 22 else 2.1
+            for fname in FOLDER_NAMES:
+                (pdir / f"{fname}.svg").write_text(render_bento_folder(pal, fname, stroke_w=sw), encoding="utf-8")
+            (pdir / "user-trash.svg").write_text(render_bento_trash(pal, full=False), encoding="utf-8")
+            (pdir / "user-trash-full.svg").write_text(render_bento_trash(pal, full=True), encoding="utf-8")
+
+        hdd_svg = render_bento_drive(pal, removable=False)
+        usb_svg = render_bento_drive(pal, removable=True)
+        for sz in (16, 22, 64):
+            ddir = pack_dir / "devices" / str(sz)
+            ddir.mkdir(parents=True, exist_ok=True)
+            (ddir / "drive-harddisk.svg").write_text(hdd_svg, encoding="utf-8")
+            (ddir / "drive-removable-media.svg").write_text(usb_svg, encoding="utf-8")
+            (ddir / "drive-removable-media-usb.svg").write_text(usb_svg, encoding="utf-8")
+
+        st22 = pack_dir / "status" / "22"
+        st22.mkdir(parents=True, exist_ok=True)
+        (st22 / "drive-harddisk.svg").write_text(hdd_svg, encoding="utf-8")
+        (st22 / "drive-removable-media.svg").write_text(usb_svg, encoding="utf-8")
+
+        app_dir = pack_dir / "scalable" / "apps"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        app_svg = render_bento_app_icon(pal)
+        (app_dir / "org.kde.dolphin.svg").write_text(app_svg, encoding="utf-8")
+        (app_dir / "system-file-manager.svg").write_text(app_svg, encoding="utf-8")
+
+    # Replace legacy Breeze Dolphin icon fallback so taskbar & launcher always match
+    default_app_svg = render_bento_app_icon(ICON_PALETTES["SourcelessIcons"])
+    for rel in ("breeze/apps/scalable/org.kde.dolphin.svg", "breeze/places/scalable/org.kde.dolphin.svg"):
+        target = icons_root / rel
+        if target.parent.exists():
+            target.write_text(default_app_svg, encoding="utf-8")
+
+
+build_all_icon_themes("/usr/share/icons")
+print("[Sourceless] Generated 6 Frosted Bento icon packs (places, devices, file manager).")
 PYEOF

@@ -7,8 +7,8 @@ left_tabs=true
 attach_active_tab=false
 mirror_doc_tabs=true
 group_toolbar_buttons=false
-toolbar_item_spacing=0
-toolbar_interior_spacing=2
+toolbar_item_spacing=4
+toolbar_interior_spacing=6
 spread_progressbar=true
 composite=true
 menu_shadow_depth=10
@@ -39,7 +39,7 @@ merge_menubar_with_toolbar=true
 small_icon_size=16
 large_icon_size=32
 button_icon_size=16
-toolbar_icon_size=16
+toolbar_icon_size=20
 combo_as_lineedit=true
 animate_states=true
 button_contents_shift=false
@@ -49,8 +49,8 @@ combo_focus_rect=false
 groupbox_top_label=true
 inline_spin_indicators=true
 joined_inactive_tabs=true
-layout_spacing=3
-layout_margin=3
+layout_spacing=6
+layout_margin=6
 scrollbar_in_view=true
 transient_scrollbar=true
 transient_groove=false
@@ -233,7 +233,8 @@ min_height=+0.3font
 
 [Focus]
 inherits=PanelButtonCommand
-frame=true
+frame=false
+interior=false
 frame.element=focus
 frame.top=2
 frame.bottom=2
@@ -338,6 +339,8 @@ indicator.element=resize-grip
 
 [Toolbar]
 inherits=PanelButtonCommand
+frame=false
+interior=false
 indicator.element=toolbar
 indicator.size=5
 text.margin=0
@@ -350,7 +353,7 @@ text.toggle.color=white
 frame.left=0
 frame.right=0
 frame.top=0
-frame.bottom=4
+frame.bottom=0
 frame.expansion=0
 
 [Slider]
@@ -389,15 +392,21 @@ interior.element=progress-pattern
 [ItemView]
 inherits=PanelButtonCommand
 frame.element=itemview
-interior=false
+interior.element=itemview
+interior=true
 frame=true
-frame.top=1
-frame.bottom=1
-frame.left=1
-frame.right=1
-text.focus.color=#ffffff
-text.press.color=#ffffff
-text.toggle.color=#ffffff
+frame.top=4
+frame.bottom=4
+frame.left=4
+frame.right=4
+text.margin.top=5
+text.margin.bottom=5
+text.margin.left=8
+text.margin.right=8
+text.normal.color=#E8ECFF
+text.focus.color=#E8ECFF
+text.press.color=#E8ECFF
+text.toggle.color=#E8ECFF
 
 [Splitter]
 indicator.size=48

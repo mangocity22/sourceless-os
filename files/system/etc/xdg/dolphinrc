@@ -1,0 +1,28 @@
+[General]
+BrowseThroughArchives=true
+GlobalViewProps=true
+RememberOpenedTabs=false
+ShowFullPath=false
+ShowSelectionToggle=false
+ShowSpaceInfo=false
+ShowStatusBar=false
+ShowZoomSlider=false
+
+[IconsMode]
+IconSize=64
+MaximumTextLines=2
+PreviewSize=64
+TextWidthIndex=2
+
+[PlacesPanel]
+IconSize=22
+
+[MainWindow]
+MenuBar=Disabled
+ToolBarsMovable=Disabled
+Width 1920=1060
+Height 1080=660
+
+[MainWindow][Toolbar mainToolBar]
+IconSize=22
+ToolButtonStyle=IconOnly
