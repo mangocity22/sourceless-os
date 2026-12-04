@@ -1,0 +1,557 @@
+#!/usr/bin/python3
+"""SourceLess OS Remote Command Job Runner with streaming output, cancel support, and desktop notifications."""
+
+import argparse
+import glob
+import json
+import os
+import pwd
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+JOB_RUN_DIR = "/run/sourceless-jobs"
+MAX_OUTPUT_BYTES = 512 * 1024
+HEAD_KEEP_BYTES = 64 * 1024
+TAIL_KEEP_BYTES = 440 * 1024
+STREAM_INTERVAL_SEC = 3.0
+
+REGEX_PRINTER_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,48}$")
+REGEX_PRINTER_URI = re.compile(r"^(ipp|ipps|socket|lpd|usb)://[a-zA-Z0-9._:/?=&%-]{3,240}$")
+REGEX_FLATPAK_QUERY = re.compile(r"^[a-zA-Z0-9._ -]{2,64}$")
+REGEX_FLATPAK_ID = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_-]+){2,}$")
+
+
+def resolve_desktop_session():
+    """Resolves active interactive desktop user (UID >= 1000) and environment paths."""
+    active_user = ""
+    try:
+        res = subprocess.run(
+            ["loginctl", "list-sessions", "--no-legend"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 3:
+                try:
+                    uid = int(parts[1])
+                except ValueError:
+                    continue
+                if uid >= 1000 and parts[2] not in ("nobody", "sourceless-setup"):
+                    active_user = parts[2]
+                    break
+    except Exception:
+        pass
+
+    if not active_user:
+        for entry in pwd.getpwall():
+            if entry.pw_uid >= 1000 and entry.pw_name not in ("nobody", "liveuser", "sourceless-setup"):
+                active_user = entry.pw_name
+                break
+
+    if not active_user:
+        return None
+
+    try:
+        uid = pwd.getpwnam(active_user).pw_uid
+    except KeyError:
+        return None
+
+    runtime_dir = f"/run/user/{uid}"
+    wayland_disp = "wayland-0"
+    socks = sorted(glob.glob(f"{runtime_dir}/wayland-*"))
+    for s in socks:
+        base = os.path.basename(s)
+        if re.match(r"^wayland-\d+$", base):
+            wayland_disp = base
+            break
+
+    return {
+        "user": active_user,
+        "uid": uid,
+        "runtime_dir": runtime_dir,
+        "dbus_addr": f"unix:path={runtime_dir}/bus",
+        "wayland_display": wayland_disp,
+    }
+
+
+def send_desktop_notification(title, body, urgency="normal"):
+    """Sends a non-blocking KDE notification to the active desktop user (best-effort)."""
+    sess = resolve_desktop_session()
+    if not sess or not os.path.isdir(sess["runtime_dir"]):
+        return
+    cmd = [
+        "systemd-run",
+        f"--machine={sess['user']}@.host",
+        "--user",
+        "--no-block",
+        "--quiet",
+        f"--setenv=XDG_RUNTIME_DIR={sess['runtime_dir']}",
+        f"--setenv=DBUS_SESSION_BUS_ADDRESS={sess['dbus_addr']}",
+        f"--setenv=WAYLAND_DISPLAY={sess['wayland_display']}",
+        "/usr/bin/notify-send",
+        "--app-name=SourceLess Support",
+        "--icon=preferences-system-network",
+        f"--urgency={urgency}",
+        str(title)[:120],
+        str(body)[:240],
+    ]
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=5, check=False)
+    except Exception:
+        pass
+
+
+def cap_output_bytes(raw_bytes):
+    """Caps output to 512 KB while preserving head (64 KB) + tail (440 KB)."""
+    if len(raw_bytes) <= MAX_OUTPUT_BYTES:
+        return raw_bytes.decode("utf-8", errors="replace"), False
+    head = raw_bytes[:HEAD_KEEP_BYTES].decode("utf-8", errors="ignore")
+    tail = raw_bytes[-TAIL_KEEP_BYTES:].decode("utf-8", errors="ignore")
+    text = f"{head}\n\n... [OUTPUT TRUNCATED TO 512 KB CAP] ...\n\n{tail}"
+    return text, True
+
+
+def post_job_update(url, token, payload):
+    """Posts job progress/completion to Fleet Console; returns cancel_requested bool."""
+    if not url or not token:
+        return False
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Sourceless-Token": token,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            resp_data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+            return bool(resp_data.get("cancel_requested", False))
+    except Exception:
+        return False
+
+
+def _user_session_prefix():
+    sess = resolve_desktop_session()
+    if not sess:
+        return None, "No active interactive desktop user session (UID >= 1000) found."
+    prefix = [
+        "systemd-run",
+        f"--machine={sess['user']}@.host",
+        "--user",
+        "--pipe",
+        "--wait",
+        "--quiet",
+        f"--setenv=XDG_RUNTIME_DIR={sess['runtime_dir']}",
+        f"--setenv=DBUS_SESSION_BUS_ADDRESS={sess['dbus_addr']}",
+        f"--setenv=WAYLAND_DISPLAY={sess['wayland_display']}",
+        "--setenv=DISPLAY=:0",
+    ]
+    return prefix, None
+
+
+def build_playbook_steps(playbook_id, params):
+    """Maps each curated playbook ID to safe argv command steps (zero shell=True)."""
+    params = params if isinstance(params, dict) else {}
+
+    if playbook_id == "printer_diag":
+        return [
+            ("CUPS Service", ["systemctl", "status", "cups.service", "--no-pager", "-n", "12"]),
+            ("Configured Printers", ["lpstat", "-p", "-d", "-v"]),
+            ("Active Print Queue", ["lpstat", "-o"]),
+            ("Detected CUPS Devices", ["lpinfo", "-v"]),
+        ], None
+
+    if playbook_id == "printer_restart":
+        return [
+            ("Restart CUPS", ["systemctl", "restart", "cups.service"]),
+            ("Enable Queues", ["sh", "-c", "for q in $(lpstat -p 2>/dev/null | awk '{print $2}'); do cupsenable \"$q\"; cupsaccept \"$q\"; done"]),
+            ("Printer Status", ["lpstat", "-p", "-d"]),
+        ], None
+
+    if playbook_id == "printer_clear_queue":
+        return [
+            ("Cancel All Print Jobs", ["cancel", "-a", "-x"]),
+            ("Reset CUPS Spooler", ["systemctl", "restart", "cups.service"]),
+            ("Remaining Queue", ["lpstat", "-o"]),
+        ], None
+
+    if playbook_id == "printer_add_ipp":
+        name = str(params.get("printer_name") or "").strip()
+        uri = str(params.get("printer_uri") or "").strip()
+        if not REGEX_PRINTER_NAME.match(name) or not REGEX_PRINTER_URI.match(uri):
+            return None, "Invalid printer_name or printer_uri parameter."
+        return [
+            ("Ensure CUPS Running", ["systemctl", "start", "cups.service"]),
+            ("Configure IPP Everywhere Printer", ["lpadmin", "-p", name, "-E", "-v", uri, "-m", "everywhere"]),
+            ("Verify Queue", ["lpstat", "-p", name, "-v"]),
+        ], None
+
+    if playbook_id == "flatpak_list":
+        return [
+            ("System Flatpak Apps", ["flatpak", "list", "--system", "--app", "--columns=name,application,version,branch,origin"]),
+            ("User Flatpak Apps", ["flatpak", "list", "--user", "--app", "--columns=name,application,version,branch,origin"]),
+        ], None
+
+    if playbook_id == "flatpak_search":
+        q = str(params.get("query") or "").strip()
+        if not REGEX_FLATPAK_QUERY.match(q):
+            return None, "Invalid search query."
+        return [
+            ("Flathub Search", ["flatpak", "search", q]),
+        ], None
+
+    if playbook_id == "flatpak_install":
+        app_id = str(params.get("app_id") or "").strip()
+        if not REGEX_FLATPAK_ID.match(app_id):
+            return None, "Invalid Flatpak App ID."
+        return [
+            ("Install System Flatpak", ["flatpak", "install", "--system", "-y", "--noninteractive", "flathub", app_id]),
+            ("Verify Installation", ["flatpak", "info", "--system", app_id]),
+        ], None
+
+    if playbook_id == "flatpak_uninstall":
+        app_id = str(params.get("app_id") or "").strip()
+        if not REGEX_FLATPAK_ID.match(app_id):
+            return None, "Invalid Flatpak App ID."
+        return [
+            ("Uninstall Flatpak", ["flatpak", "uninstall", "-y", "--noninteractive", app_id]),
+        ], None
+
+    if playbook_id == "flatpak_update_repair":
+        return [
+            ("Repair System Flatpak OSTree", ["flatpak", "repair", "--system"]),
+            ("Update System Flatpaks", ["flatpak", "update", "--system", "-y", "--noninteractive"]),
+        ], None
+
+    if playbook_id == "net_diag":
+        return [
+            ("IP Addresses", ["ip", "-br", "addr"]),
+            ("Routing Table", ["ip", "route"]),
+            ("DNS Resolvers", ["resolvectl", "status"]),
+            ("Check api.srcdev.site", ["curl", "-sS", "-I", "-m", "5", "https://api.srcdev.site/api/health"]),
+            ("Check updates.srcdev.site", ["curl", "-sS", "-I", "-m", "5", "https://updates.srcdev.site/"]),
+        ], None
+
+    if playbook_id == "net_restart":
+        return [
+            ("Flush DNS Cache", ["resolvectl", "flush-caches"]),
+            ("Restart NetworkManager", ["systemctl", "restart", "NetworkManager.service"]),
+            ("Link Summary", ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]),
+        ], None
+
+    if playbook_id == "audio_restart":
+        prefix, err = _user_session_prefix()
+        if err:
+            return None, err
+        return [
+            ("Restart PipeWire Stack", prefix + ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"]),
+            ("User Audio Units", prefix + ["systemctl", "--user", "status", "pipewire", "wireplumber", "--no-pager", "-n", "8"]),
+        ], None
+
+    if playbook_id == "plasma_restart":
+        prefix, err = _user_session_prefix()
+        if err:
+            return None, err
+        return [
+            ("Restart KDE Plasma Shell", prefix + ["systemctl", "--user", "restart", "plasma-plasmashell.service"]),
+            ("Plasma Status", prefix + ["systemctl", "--user", "status", "plasma-plasmashell.service", "--no-pager", "-n", "10"]),
+        ], None
+
+    if playbook_id == "sys_health":
+        return [
+            ("Uptime & Load", ["uptime"]),
+            ("Memory Usage", ["free", "-h"]),
+            ("Filesystems", ["df", "-h"]),
+            ("Btrfs Snapshots", ["ls", "-la", "/.snapshots"]),
+            ("Failed Systemd Units", ["systemctl", "--failed", "--no-pager"]),
+        ], None
+
+    if playbook_id == "sys_logs":
+        try:
+            lines = max(20, min(500, int(params.get("lines") or 120)))
+        except (TypeError, ValueError):
+            lines = 120
+        return [
+            (f"System Errors (last {lines})", ["journalctl", "-p", "err..emerg", "-n", str(lines), "--no-pager"]),
+            ("SourceLess Client Daemon", ["journalctl", "-u", "sourceless-client.service", "-n", str(min(lines, 80)), "--no-pager"]),
+            ("SourceLess YARA Shield", ["journalctl", "-u", "sourceless-shield.service", "-n", str(min(lines, 60)), "--no-pager"]),
+        ], None
+
+    if playbook_id == "updater_diag":
+        return [
+            ("Updater Status", ["/usr/bin/sourceless-os-updater", "status"]),
+            ("Update Timer", ["systemctl", "status", "sourceless-update-stage.timer", "sourceless-boot-health.service", "--no-pager"]),
+            ("Updater Logs", ["journalctl", "-t", "sourceless-updater", "-n", "60", "--no-pager"]),
+        ], None
+
+    if playbook_id == "hw_usb_pci":
+        return [
+            ("USB Devices", ["lsusb"]),
+            ("PCI Devices", ["lspci"]),
+            ("Recent USB Kernel Events", ["sh", "-c", "dmesg -T 2>/dev/null | grep -iE 'usb|hid|printer|lp|xhci' | tail -n 40"]),
+        ], None
+
+    return None, f"Unsupported playbook '{playbook_id}'."
+
+
+SUPPORTED_PLAYBOOKS = frozenset(
+    {
+        "printer_diag",
+        "printer_restart",
+        "printer_clear_queue",
+        "printer_add_ipp",
+        "flatpak_list",
+        "flatpak_search",
+        "flatpak_install",
+        "flatpak_uninstall",
+        "flatpak_update_repair",
+        "net_diag",
+        "net_restart",
+        "audio_restart",
+        "plasma_restart",
+        "sys_health",
+        "sys_logs",
+        "updater_diag",
+        "hw_usb_pci",
+    }
+)
+
+
+def _kill_process_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def run_step_streaming(argv, deadline_ts, cancel_path, buffer_chunks, flush_cb):
+    """Runs a single argv subprocess with live streaming, cancel checks, and timeout."""
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        bufsize=0,
+    )
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ)
+    last_flush = time.time()
+    cancelled = False
+    timed_out = False
+
+    try:
+        while True:
+            if os.path.exists(cancel_path):
+                cancelled = True
+                _kill_process_group(proc)
+                break
+            if time.time() >= deadline_ts:
+                timed_out = True
+                _kill_process_group(proc)
+                break
+
+            events = sel.select(timeout=0.5)
+            for key, _ in events:
+                data = os.read(key.fileobj.fileno(), 8192)
+                if data:
+                    buffer_chunks.append(data)
+                else:
+                    sel.unregister(key.fileobj)
+
+            now = time.time()
+            if (now - last_flush) >= STREAM_INTERVAL_SEC:
+                if flush_cb():
+                    cancelled = True
+                    _kill_process_group(proc)
+                    break
+                last_flush = now
+
+            if proc.poll() is not None and not sel.get_map():
+                break
+
+        # Drain remaining bytes after exit
+        while True:
+            try:
+                rem = proc.stdout.read(8192)
+            except Exception:
+                break
+            if not rem:
+                break
+            buffer_chunks.append(rem)
+    finally:
+        sel.close()
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+
+    rc = proc.wait()
+    return rc, cancelled, timed_out
+
+
+def main():
+    parser = argparse.ArgumentParser(description="SourceLess OS Remote Job Runner")
+    parser.add_argument("--job-file", required=True)
+    args = parser.parse_args()
+
+    try:
+        with open(args.job_file, "r", encoding="utf-8") as fh:
+            spec = json.load(fh)
+    finally:
+        try:
+            os.remove(args.job_file)
+        except OSError:
+            pass
+
+    job_id = str(spec.get("id") or "")
+    hwid = str(spec.get("hwid") or "")
+    token = str(spec.get("token") or "")
+    update_url = str(spec.get("job_update_url") or "")
+    mode = str(spec.get("mode") or "playbook")
+    playbook_id = str(spec.get("playbook_id") or "")
+    label = str(spec.get("label") or playbook_id or job_id)
+    run_as = str(spec.get("run_as") or "root")
+    max_seconds = max(60, min(3600, int(spec.get("max_seconds") or 1800)))
+
+    os.makedirs(JOB_RUN_DIR, mode=0o700, exist_ok=True)
+    pid_path = os.path.join(JOB_RUN_DIR, f"{job_id}.pid")
+    cancel_path = os.path.join(JOB_RUN_DIR, f"{job_id}.cancel")
+
+    with open(pid_path, "w", encoding="utf-8") as fh:
+        fh.write(str(os.getpid()))
+
+    buffer_chunks = []
+    deadline_ts = time.time() + max_seconds
+    last_sent_len = -1
+
+    def flush_cb(force=False, status="running", exit_code=None):
+        nonlocal last_sent_len
+        raw = b"".join(buffer_chunks)
+        if not force and len(raw) == last_sent_len:
+            return False
+        text, trunc = cap_output_bytes(raw)
+        last_sent_len = len(raw)
+        return post_job_update(
+            update_url,
+            token,
+            {
+                "hwid": hwid,
+                "job_id": job_id,
+                "status": status,
+                "output": text,
+                "truncated": trunc,
+                "exit_code": exit_code,
+            },
+        )
+
+    try:
+        send_desktop_notification(
+            "SourceLess Remote Support",
+            f"Support technician started task: {label}",
+            urgency="normal",
+        )
+
+        steps = None
+        prep_err = None
+        if mode == "playbook":
+            steps, prep_err = build_playbook_steps(playbook_id, spec.get("params"))
+        elif mode == "shell":
+            cmd_text = str(spec.get("command_text") or "")
+            if not cmd_text.strip():
+                prep_err = "Empty command_text."
+            elif run_as == "user":
+                prefix, err = _user_session_prefix()
+                if err:
+                    prep_err = err
+                else:
+                    steps = [("Custom Shell (Desktop User)", prefix + ["/usr/bin/bash", "-lc", cmd_text])]
+            else:
+                steps = [("Custom Shell (root)", ["/usr/bin/bash", "-lc", cmd_text])]
+        else:
+            prep_err = f"Invalid execution mode '{mode}'."
+
+        if prep_err:
+            buffer_chunks.append(f"[Error] {prep_err}\n".encode("utf-8"))
+            flush_cb(force=True, status="failed", exit_code=1)
+            send_desktop_notification("SourceLess Remote Support", f"Task failed: {label}", urgency="low")
+            return 1
+
+        final_rc = 0
+        was_cancelled = False
+        was_timed_out = False
+
+        for step_title, argv in steps:
+            banner = f"=== {step_title} ===\n".encode("utf-8")
+            buffer_chunks.append(banner)
+            rc, cancelled, timed_out = run_step_streaming(argv, deadline_ts, cancel_path, buffer_chunks, flush_cb)
+            buffer_chunks.append(b"\n")
+            if cancelled:
+                was_cancelled = True
+                final_rc = -15
+                buffer_chunks.append(b"\n[Stopped by support operator]\n")
+                break
+            if timed_out:
+                was_timed_out = True
+                final_rc = -9
+                buffer_chunks.append(f"\n[Max execution ceiling reached ({max_seconds}s)]\n".encode("utf-8"))
+                break
+            if rc != 0:
+                final_rc = rc
+
+        if was_cancelled:
+            final_status = "cancelled"
+        elif was_timed_out:
+            final_status = "timeout"
+        elif final_rc == 0:
+            final_status = "done"
+        else:
+            final_status = "failed"
+
+        flush_cb(force=True, status=final_status, exit_code=final_rc)
+        send_desktop_notification(
+            "SourceLess Remote Support",
+            f"Task finished ({final_status}): {label}",
+            urgency="low" if final_status == "done" else "normal",
+        )
+        return 0 if final_rc == 0 else 1
+    finally:
+        for p in (pid_path, cancel_path):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())
