@@ -104,9 +104,8 @@ if ! podman container exists "$CONTAINER_NAME" 2>/dev/null; then
         exit 1
     fi
 
-    echo "Configuring Ubuntu 24.04 repositories (universe, multiverse) and essential CLI tools (sudo, curl, git, software-properties-common)..."
-    if ! podman exec -e DEBIAN_FRONTEND=noninteractive "$CONTAINER_NAME" /bin/bash -c '
-        set -e
+    echo "Initializing isolated Ubuntu 24.04 LTS prompt profile..."
+    podman exec "$CONTAINER_NAME" /bin/bash -c '
         cat << "EOF" > /etc/profile.d/sourceless-prompt.sh
 export CLICOLOR=1
 alias ls="ls --color=auto"
@@ -114,14 +113,7 @@ alias grep="grep --color=auto"
 export PS1="\[\e[1;32m\][sandbox]\[\e[0m\] \[\e[1;36m\]\w\[\e[0m\] \[\e[1;35m\]❯\[\e[0m\] "
 EOF
         grep -q "sourceless-prompt.sh" /root/.bashrc 2>/dev/null || echo "[ -f /etc/profile.d/sourceless-prompt.sh ] && . /etc/profile.d/sourceless-prompt.sh" >> /root/.bashrc
-        apt-get update -qq
-        apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg sudo software-properties-common nano git unzip less
-        add-apt-repository -y universe >/dev/null 2>&1 || true
-        add-apt-repository -y multiverse >/dev/null 2>&1 || true
-        apt-get update -qq
-    '; then
-        echo "Warning: Initial CLI bootstrap did not finish completely. You can run 'apt update' manually."
-    fi
+    ' >/dev/null 2>&1 || true
 else
     IS_RUNNING=$(podman inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null || echo "false")
     if [ "$IS_RUNNING" != "true" ]; then
@@ -134,8 +126,7 @@ else
 fi
 
 echo "------------------------------------------------------------"
-echo " SourceLess Terminal Sandbox (Ubuntu 24.04 LTS - main/universe/multiverse)"
-echo " Preinstalled  : sudo, curl, git, nano, software-properties-common"
+echo " SourceLess Terminal Sandbox (Ubuntu 24.04 LTS Minimal)"
 echo " Shared Folder : ~/Sandbox  <->  /workspace"
 echo " Resources     : ${RAM_LIMIT_MB} MiB RAM max, ${CPU_LIMIT} vCPU max"
 echo " Tip           : apt update && apt install <package>"

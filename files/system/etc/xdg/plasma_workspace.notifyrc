@@ -1,6 +1,6 @@
 [Event/startkde]
-Action=Sound
-Sound=/usr/share/sounds/sourceless/startup.wav
+Action=None
+Sound=
 
 [Event/exitkde]
 Action=Sound

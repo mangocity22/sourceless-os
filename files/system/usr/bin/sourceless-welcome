@@ -193,111 +193,104 @@ class HeroGraphic(QWidget):
                 p.setBrush(QColor(col))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.drawEllipse(QPointF(tx + 26, ty + 26), 9, 9)
-
-        elif self.slide_idx == 4:
-            # Acoustic Chime Waveform + 3 Theme Swatches
-            bars = [16, 32, 52, 74, 58, 84, 48, 66, 38, 20]
-            bw = 7
-            gap = 6
-            start_x = cx - ((len(bars) * (bw + gap) - gap) / 2.0)
-            for idx, bh in enumerate(bars):
-                col = "#A7FF52" if idx % 3 == 0 else ("#6054F2" if idx % 3 == 1 else "#2AC3A2")
-                p.setBrush(QColor(col))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.drawRoundedRect(QRectF(start_x + idx * (bw + gap), cy - 12 - bh / 2.0, bw, bh), 3.5, 3.5)
-            swatches = ["#6054F2", "#14B8A6", "#181D2F"]
-            for i, col in enumerate(swatches):
-                p.setBrush(QColor(col))
-                p.setPen(QPen(QColor("#E8ECFF"), 1.3))
-                p.drawEllipse(QPointF(cx - 28 + i * 28, cy + 56), 9, 9)
         p.end()
 
 
+class DraggableHeader(QFrame):
+    """QFrame subclass implementing native Qt/Wayland window dragging from the top bar."""
+
+    def mousePressEvent(self, event):
+        win = self.window()
+        if hasattr(win, "_begin_drag"):
+            win._begin_drag(event)
+            if event.isAccepted():
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        win = self.window()
+        if hasattr(win, "_header_mouse_move"):
+            win._header_mouse_move(event)
+            if event.isAccepted():
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        win = self.window()
+        if hasattr(win, "_header_mouse_release"):
+            win._header_mouse_release(event)
+        super().mouseReleaseEvent(event)
+
+
 class WelcomeCenterWindow(QMainWindow):
-    """Frameless Cyber-Glass onboarding tour for SourceLess OS."""
+    """Frameless Cyber-Glass onboarding overview for SourceLess OS."""
 
     SLIDES = [
         {
-            "badge": "WELCOME TO SOURCELESS OS",
-            "title": "Designed for Clarity & Zero-Trust Safety",
+            "badge": "SYSTEM OVERVIEW",
+            "title": "Immutable, Hardened Workstation",
             "body": (
-                "Welcome to your hardened SourceLess OS workspace powered by KDE Plasma 6 and "
-                "our custom Cyber-Glass architecture. Every system layer is streamlined for speed, "
-                "clean acoustics, and effortless security."
+                "SourceLess OS runs on a read-only OSTree system image designed for stability and zero-trust "
+                "security. Core OS components stay isolated from user activity, updates install atomically with "
+                "automatic rollback support, and all device settings live in SourceLess Control Center."
             ),
             "bullets": [
-                "Unified Liquid Glass window frames, floating dock, and Start Menu",
-                "Immutable signed base system with atomic background OS updates",
-                "3 official dark glass & stealth themes ready in Control Center",
-            ],
-            "actions": [],
-        },
-        {
-            "badge": "SECURITY ARCHITECTURE",
-            "title": "Protected by Multi-Layer Lockdown",
-            "body": (
-                "Your operating system stays read-only and cryptographically verified via Cosign keys, "
-                "SELinux Enforcing policy, Kernel Integrity Lockdown, and our Real-Time YARA Shield."
-            ),
-            "bullets": [
-                "Live malware & infostealer scanning on ~/Downloads and autostart",
-                "Locked host privilege model requiring explicit Support authorization",
-                "Full visibility & 1-click quick scans in Privacy & security",
-            ],
-            "actions": [
-                ("Open Security Posture", ["/usr/bin/sourceless-control-center"]),
-            ],
-        },
-        {
-            "badge": "ISOLATED CLI WORKSPACE",
-            "title": "Run Commands & Apps Safely in Terminal Sandbox",
-            "body": (
-                "Need to compile code, run scripts, or install Linux packages with apt? "
-                "Terminal Sandbox launches an isolated Ubuntu 24.04 LTS rootless container "
-                "that cannot touch your host OS."
-            ),
-            "bullets": [
-                "Shares only ~/Sandbox <-> /workspace — credentials remain isolated",
-                "Zero RAM & zero CPU usage automatically once all windows close",
-                "1-click Reset rebuilds the clean container anytime",
-            ],
-            "actions": [
-                ("Launch Terminal Sandbox", ["/usr/bin/sourceless-terminal-sandbox", "--launch"]),
-                ("Open ~/Sandbox Folder", ["/usr/bin/sourceless-terminal-sandbox", "--open-folder"]),
-            ],
-        },
-        {
-            "badge": "SANDBOXED SOFTWARE",
-            "title": "Verified Applications & Permission Control",
-            "body": (
-                "Install desktop apps from verified Flathub repositories using Discover, and "
-                "inspect or restrict individual app permissions anytime using Flatseal."
-            ),
-            "bullets": [
-                "Verified Flathub apps only — unverified upstream repos disabled",
-                "Built-in hardened Firefox and Flatseal preconfigured out of the box",
-                "All user apps run cleanly isolated from immutable system directories",
-            ],
-            "actions": [
-                ("Open App Store (Discover)", ["/usr/bin/plasma-discover"]),
-                ("Open Flatseal", ["/usr/bin/flatpak", "run", "com.github.tchx84.Flatseal"]),
-            ],
-        },
-        {
-            "badge": "PERSONALIZE & SOUND",
-            "title": "Make SourceLess OS Uniquely Yours",
-            "body": (
-                "Switch between Liquid Glass, Cyber Aurora, and Stealth Matte themes, choose a 4K "
-                "dark backdrop, and customize the Obsidian Crystal startup chime in Control Center."
-            ),
-            "bullets": [
-                "Live 4K wallpapers and GPU blur strength tuning",
-                "Toggle or preview the custom 48 kHz startup acoustic chime",
-                "Re-open Welcome Center anytime from the Start Menu or Control Center",
+                "Read-only immutable base OS preventing unauthorized system modifications",
+                "Atomic background OS updates (Stable & Testing channels) with rollback safety",
+                "Unified management for display, network, updates, and security in Control Center",
             ],
             "actions": [
                 ("Open Control Center", ["/usr/bin/sourceless-control-center"]),
-                ("Preview Startup Chime", ["/usr/bin/sourceless-startup-sound", "--preview"]),
+            ],
+        },
+        {
+            "badge": "SECURITY & LOCKDOWN",
+            "title": "Defense-in-Depth Built Into the OS",
+            "body": (
+                "Every layer from bootloader to desktop is locked down by default: Cosign image verification, "
+                "SELinux Enforcing, Kernel Integrity Lockdown, and continuous real-time malware scanning."
+            ),
+            "bullets": [
+                "SELinux Enforcing, Kernel Integrity Lockdown, and Cosign-verified system images",
+                "Locked host privilege model: administrative shells require Support authorization",
+                "Real-Time YARA Threat Shield scanning ~/Downloads and autostart entries",
+            ],
+            "actions": [
+                ("Open Control Center", ["/usr/bin/sourceless-control-center"]),
+            ],
+        },
+        {
+            "badge": "ISOLATED CLI SANDBOX",
+            "title": "Safe Ubuntu 24.04 CLI Environment",
+            "body": (
+                "Run development tools, scripts, and Linux packages via apt inside an isolated rootless "
+                "Ubuntu 24.04 LTS container without exposing the host OS or personal files."
+            ),
+            "bullets": [
+                "Shares only ~/Sandbox <-> /workspace — host OS and credentials stay isolated",
+                "Stops automatically when all sandbox windows close (0 MB RAM / 0% CPU when idle)",
+                "1-click Reset rebuilds the clean container anytime while keeping or wiping ~/Sandbox",
+            ],
+            "actions": [
+                ("Launch Terminal Sandbox", ["/usr/bin/sourceless-terminal-sandbox", "--launch"]),
+                ("Open ~/Sandbox", ["/usr/bin/sourceless-terminal-sandbox", "--open-folder"]),
+            ],
+        },
+        {
+            "badge": "APPS & SUPPORT",
+            "title": "Curated Applications & Managed Support",
+            "body": (
+                "Install desktop software from verified Flathub repositories using Discover, control per-app "
+                "permissions in Flatseal, and rely on built-in RustDesk & audited remote support workflows."
+            ),
+            "bullets": [
+                "Preinstalled Firefox and verified Flathub catalog managed through Discover",
+                "Granular per-application filesystem and permission controls via Flatseal",
+                "Integrated RustDesk remote assistance and audited SourceLess support tools",
+            ],
+            "actions": [
+                ("Open Discover", ["/usr/bin/plasma-discover"]),
+                ("Open Flatseal", ["/usr/bin/flatpak", "run", "com.github.tchx84.Flatseal"]),
             ],
         },
     ]
@@ -346,14 +339,11 @@ class WelcomeCenterWindow(QMainWindow):
         main_lay.setContentsMargins(0, 0, 0, 0)
         main_lay.setSpacing(0)
 
-        # Custom Draggable Title Bar (uses Wayland startSystemMove + X11 fallback)
-        title_bar = QFrame()
+        # Custom Draggable Title Bar (QFrame subclass dispatches native Wayland system move)
+        title_bar = DraggableHeader()
         title_bar.setObjectName("titleBar")
         title_bar.setFixedHeight(50)
         title_bar.setCursor(Qt.CursorShape.OpenHandCursor)
-        title_bar.mousePressEvent = self._header_mouse_press
-        title_bar.mouseMoveEvent = self._header_mouse_move
-        title_bar.mouseReleaseEvent = self._header_mouse_release
         tb_lay = QHBoxLayout(title_bar)
         tb_lay.setContentsMargins(20, 0, 16, 0)
         tb_lay.setSpacing(10)

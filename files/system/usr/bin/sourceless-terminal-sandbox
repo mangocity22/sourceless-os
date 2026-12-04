@@ -20,6 +20,8 @@ if [ ! -x "$KONSOLE_BIN" ]; then
     KONSOLE_BIN="/usr/bin/konsole"
 fi
 
+DISCLAIMER_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/sourceless/sandbox-disclaimer.conf"
+
 stop_and_remove_container() {
     rm -f "$SESSION_DIR"/*.lock 2>/dev/null || true
     podman stop -t 2 "$CONTAINER_NAME" >/dev/null 2>&1 || true
@@ -27,15 +29,182 @@ stop_and_remove_container() {
 }
 
 show_disclaimer() {
-    if ! command -v kdialog >/dev/null 2>&1; then
+    if [ -f "$DISCLAIMER_CONF" ] && grep -Eq '^\s*show_disclaimer\s*=\s*false\b' "$DISCLAIMER_CONF" 2>/dev/null; then
         return 0
     fi
-    kdialog --title "SourceLess Terminal Sandbox" \
-        --dontagain "sourceless_terminal_sandbox:disclaimer_v1" \
-        --continue-label "Open Terminal" \
-        --cancel-label "Cancel" \
-        --warningcontinuecancel "SourceLess Terminal Sandbox — Safe Isolated CLI\n\nWhat this is:\n• An isolated rootless Linux container (not a heavy VM) separated from the immutable SourceLess host OS.\n• Host system files, credentials, and personal directories outside ~/Sandbox remain protected.\n\nEnvironment & Version:\n• Ubuntu 24.04 LTS (Noble Numbat) with main, universe, and multiverse repositories enabled.\n• Essential CLI tools preinstalled on first setup: sudo, software-properties-common, curl, git, nano, ca-certificates, gnupg, unzip.\n\nHow to use:\n• The terminal opens in /workspace, mapped directly to ~/Sandbox on your computer.\n• Install packages freely using: apt update && apt install <package>\n• Closing all Terminal Sandbox windows automatically stops the container (0 MB RAM / 0% CPU when idle).\n• Reset anytime via Control Center -> Privacy & security -> Reset Sandbox (or right-click the app icon)."
-    return $?
+
+    if command -v python3 >/dev/null 2>&1 && python3 -c "import PyQt6" >/dev/null 2>&1; then
+        python3 - "$DISCLAIMER_CONF" << 'PYEOF'
+import os
+import sys
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+)
+
+conf_path = sys.argv[1]
+
+
+class DragBar(QFrame):
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            wh = self.window().windowHandle()
+            if wh is not None and wh.startSystemMove():
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+
+app = QApplication(sys.argv)
+app.setDesktopFileName("sourceless-terminal-sandbox")
+icon = QIcon.fromTheme("sourceless-terminal-sandbox")
+if icon.isNull() and os.path.exists("/usr/share/icons/hicolor/scalable/apps/sourceless-terminal-sandbox.svg"):
+    icon = QIcon("/usr/share/icons/hicolor/scalable/apps/sourceless-terminal-sandbox.svg")
+if not icon.isNull():
+    app.setWindowIcon(icon)
+
+dlg = QDialog()
+dlg.setWindowTitle("SourceLess Terminal Sandbox")
+dlg.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+dlg.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+dlg.setFixedWidth(560)
+
+outer = QVBoxLayout(dlg)
+outer.setContentsMargins(0, 0, 0, 0)
+
+border = QFrame()
+border.setObjectName("border")
+outer.addWidget(border)
+bl = QVBoxLayout(border)
+bl.setContentsMargins(2, 2, 2, 2)
+
+card = QFrame()
+card.setObjectName("card")
+bl.addWidget(card)
+cl = QVBoxLayout(card)
+cl.setContentsMargins(0, 0, 0, 0)
+cl.setSpacing(0)
+
+hdr = DragBar()
+hdr.setObjectName("hdr")
+hdr.setFixedHeight(44)
+hdr.setCursor(Qt.CursorShape.OpenHandCursor)
+hl = QHBoxLayout(hdr)
+hl.setContentsMargins(18, 0, 14, 0)
+t_lbl = QLabel("SOURCELESS TERMINAL SANDBOX")
+t_lbl.setObjectName("hdrTitle")
+t_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+hl.addWidget(t_lbl)
+hl.addStretch(1)
+x_btn = QPushButton("✕")
+x_btn.setObjectName("closeBtn")
+x_btn.setFixedSize(24, 24)
+x_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+x_btn.clicked.connect(dlg.reject)
+hl.addWidget(x_btn)
+cl.addWidget(hdr)
+
+body = QFrame()
+body.setObjectName("body")
+yl = QVBoxLayout(body)
+yl.setContentsMargins(22, 18, 22, 18)
+yl.setSpacing(10)
+
+h1 = QLabel("Isolated Ubuntu 24.04 LTS CLI Container")
+h1.setObjectName("h1")
+yl.addWidget(h1)
+
+info = QLabel(
+    "<b>What this is:</b><br>"
+    "• An isolated rootless Linux container (Ubuntu 24.04 LTS minimal base image, not a VM) "
+    "separated from the immutable SourceLess host OS.<br>"
+    "• Host OS files, credentials, and personal directories outside ~/Sandbox remain protected.<br><br>"
+    "<b>How to use:</b><br>"
+    "• The shell opens in <code>/workspace</code>, mapped directly to <code>~/Sandbox</code>.<br>"
+    "• Install CLI tools with <code>apt update && apt install &lt;package&gt;</code>. "
+    "Because the base image is minimal, some software may require installing extra dependencies or enabling additional repositories.<br><br>"
+    "<b>Resources & Reset:</b><br>"
+    "• Stops automatically when all sandbox windows close (0 MB RAM / 0% CPU when idle).<br>"
+    "• Reset anytime via <b>Control Center → Privacy &amp; security → Reset Sandbox</b> or right-clicking the app icon."
+)
+info.setObjectName("info")
+info.setWordWrap(True)
+info.setTextFormat(Qt.TextFormat.RichText)
+yl.addWidget(info)
+
+yl.addSpacing(4)
+
+dont_show = QCheckBox("Do not show again")
+dont_show.setObjectName("cb")
+yl.addWidget(dont_show)
+
+btn_row = QHBoxLayout()
+btn_row.setSpacing(10)
+btn_row.addStretch(1)
+
+cancel_btn = QPushButton("Cancel")
+cancel_btn.setObjectName("cancelBtn")
+cancel_btn.setFixedHeight(34)
+cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+cancel_btn.clicked.connect(dlg.reject)
+
+ok_btn = QPushButton("Open Terminal Sandbox")
+ok_btn.setObjectName("okBtn")
+ok_btn.setFixedHeight(34)
+ok_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+ok_btn.setDefault(True)
+ok_btn.clicked.connect(dlg.accept)
+
+btn_row.addWidget(cancel_btn)
+btn_row.addWidget(ok_btn)
+yl.addLayout(btn_row)
+cl.addWidget(body)
+
+dlg.setStyleSheet("""
+    #border {
+        border-radius: 16px;
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #A7FF52, stop:0.5 #6054F2, stop:1 #2AC3A2);
+    }
+    #card { background-color: #0B0E19; border-radius: 14px; }
+    #hdr { background-color: #0F1322; border-top-left-radius: 14px; border-top-right-radius: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    #hdrTitle { color: #E8ECFF; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; }
+    #closeBtn { background-color: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; color: #E8ECFF; font-size: 11px; font-weight: 700; padding: 0; }
+    #closeBtn:hover { background-color: #F2546D; border-color: #F2546D; color: #FFFFFF; }
+    #h1 { color: #E8ECFF; font-size: 16px; font-weight: 800; }
+    #info { color: #B4BCDE; font-size: 12px; line-height: 1.45; }
+    #cb { color: #DCE2FA; font-size: 12px; }
+    #cancelBtn { background-color: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; color: #E8ECFF; font-size: 12px; font-weight: 600; padding: 0 14px; }
+    #cancelBtn:hover { background-color: rgba(255,255,255,0.12); }
+    #okBtn { background-color: #6054F2; border: 1px solid rgba(167,255,82,0.38); border-radius: 8px; color: #FFFFFF; font-size: 12px; font-weight: 700; padding: 0 16px; }
+    #okBtn:hover { background-color: #7368F7; }
+""")
+
+res = dlg.exec()
+if res == QDialog.DialogCode.Accepted:
+    if dont_show.isChecked():
+        os.makedirs(os.path.dirname(conf_path), exist_ok=True)
+        with open(conf_path, "w", encoding="utf-8") as fh:
+            fh.write("show_disclaimer=false\n")
+    sys.exit(0)
+sys.exit(1)
+PYEOF
+        return $?
+    elif command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "SourceLess Terminal Sandbox" \
+            --continue-label "Open Terminal" \
+            --cancel-label "Cancel" \
+            --warningcontinuecancel "SourceLess Terminal Sandbox (Ubuntu 24.04 LTS Minimal Container)\n\n• Isolated from host OS; maps only ~/Sandbox <-> /workspace.\n• Stops automatically when closed (0 MB RAM).\n• Reset anytime via Control Center -> Privacy & security -> Reset Sandbox."
+        return $?
+    fi
+    return 0
 }
 
 case "${1:-}" in
@@ -69,7 +238,7 @@ case "${1:-}" in
                 rm -rf "$SANDBOX_DIR"
                 mkdir -p "$SANDBOX_DIR"
                 printf '[Desktop Entry]\nIcon=folder-sandbox\n' > "$SANDBOX_DIR/.directory"
-                rm -f "$HOME/.config/sourceless_terminal_sandbox" 2>/dev/null || true
+                rm -f "$DISCLAIMER_CONF" "$HOME/.config/sourceless_terminal_sandbox" 2>/dev/null || true
                 kdialog --passivepopup "Terminal Sandbox and ~/Sandbox files have been completely wiped." 5 --title "Terminal Sandbox" 2>/dev/null || true
             fi
         fi
