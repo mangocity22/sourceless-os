@@ -222,15 +222,47 @@ PYEOF
         persist_unlock_secret "$NEW_UNLOCK_SECRET" "$NEW_UNLOCK_VER"
     fi
 
-    # --- REMOTE COMMAND JOB DISPATCH & CANCELLATION ---
+    # --- REMOTE COMMAND JOB DISPATCH, NOTICE & CANCELLATION ---
     FAST_POLL=$(RESP_JSON="$RESPONSE" python3 - "$JOB_RUN_DIR" "$HWID" "$CLIENT_TOKEN" "$JOB_UPDATE_URL" << 'PYEOF'
-import json, os, re, sys
+import glob, json, os, pwd, re, subprocess, sys
 run_dir, hwid, token, update_url = sys.argv[1:5]
 try:
     data = json.loads(os.environ.get("RESP_JSON") or "{}")
 except Exception:
     print("false")
     sys.exit(0)
+
+notice = data.get("remote_notice")
+if isinstance(notice, dict) and notice.get("body"):
+    ntitle = str(notice.get("title") or "SourceLess Remote Maintenance")[:120]
+    nbody = str(notice.get("body") or "")[:240]
+    for uid_dir in sorted(glob.glob("/run/user/*")):
+        base = os.path.basename(uid_dir)
+        if not base.isdigit() or int(base) < 1000:
+            continue
+        bus = os.path.join(uid_dir, "bus")
+        if not os.path.exists(bus):
+            continue
+        try:
+            uname = pwd.getpwuid(int(base)).pw_name
+        except Exception:
+            continue
+        if uname in ("liveuser", "sourceless-setup", "nobody"):
+            continue
+        try:
+            subprocess.run(
+                [
+                    "runuser", "-u", uname, "--", "env",
+                    f"XDG_RUNTIME_DIR={uid_dir}",
+                    f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
+                    "/usr/bin/notify-send", "-u", "normal",
+                    "-a", "SourceLess Support", "-i", "sourceless-logo",
+                    ntitle, nbody,
+                ],
+                capture_output=True, timeout=4, check=False,
+            )
+        except Exception:
+            pass
 
 cid = str(data.get("cancel_job_id") or "").strip()
 if re.match(r"^[a-fA-F0-9_-]{6,64}$", cid):

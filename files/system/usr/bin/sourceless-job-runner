@@ -84,30 +84,45 @@ def resolve_desktop_session():
 
 
 def send_desktop_notification(title, body, urgency="normal"):
-    """Sends a non-blocking KDE notification to the active desktop user (best-effort)."""
-    sess = resolve_desktop_session()
-    if not sess or not os.path.isdir(sess["runtime_dir"]):
-        return
-    cmd = [
-        "systemd-run",
-        f"--machine={sess['user']}@.host",
-        "--user",
-        "--no-block",
-        "--quiet",
-        f"--setenv=XDG_RUNTIME_DIR={sess['runtime_dir']}",
-        f"--setenv=DBUS_SESSION_BUS_ADDRESS={sess['dbus_addr']}",
-        f"--setenv=WAYLAND_DISPLAY={sess['wayland_display']}",
-        "/usr/bin/notify-send",
-        "--app-name=SourceLess Support",
-        "--icon=preferences-system-network",
-        f"--urgency={urgency}",
-        str(title)[:120],
-        str(body)[:240],
-    ]
-    try:
-        subprocess.run(cmd, capture_output=True, timeout=5, check=False)
-    except Exception:
-        pass
+    """Sends a reliable non-blocking KDE notification via runuser to all active GUI sessions."""
+    for uid_dir in sorted(glob.glob("/run/user/*")):
+        base = os.path.basename(uid_dir)
+        if not base.isdigit():
+            continue
+        uid = int(base)
+        if uid < 1000:
+            continue
+        bus = os.path.join(uid_dir, "bus")
+        if not os.path.exists(bus):
+            continue
+        try:
+            uname = pwd.getpwuid(uid).pw_name
+        except Exception:
+            continue
+        if uname in ("liveuser", "sourceless-setup", "nobody"):
+            continue
+        cmd = [
+            "runuser",
+            "-u",
+            uname,
+            "--",
+            "env",
+            f"XDG_RUNTIME_DIR={uid_dir}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
+            "/usr/bin/notify-send",
+            "-u",
+            str(urgency or "normal"),
+            "-a",
+            "SourceLess Support",
+            "-i",
+            "sourceless-logo",
+            str(title)[:120],
+            str(body)[:240],
+        ]
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
 
 
 def cap_output_bytes(raw_bytes):
