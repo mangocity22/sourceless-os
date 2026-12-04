@@ -109,7 +109,7 @@ ApplicationWindow {
     property bool addingPrinter: false
     onCurrentPageChanged: {
         root.refreshPageData(root.currentPage)
-        pageEnterAnim.restart()
+        if (pageEnterAnim) pageEnterAnim.restart()
     }
 
     readonly property var searchCatalog: [
@@ -2860,6 +2860,7 @@ ApplicationWindow {
                                 Repeater {
                                     model: backend ? backend.themes : []
                                     delegate: Rectangle {
+                                        id: themeCard
                                         required property var modelData
                                         width: 232
                                         height: 158
@@ -2972,7 +2973,7 @@ ApplicationWindow {
                                                         }
 
                                                         Repeater {
-                                                            model: modelData.swatches ? modelData.swatches : []
+                                                            model: themeCard.modelData.swatches ? themeCard.modelData.swatches : []
                                                             delegate: Rectangle {
                                                                 required property string modelData
                                                                 width: 9

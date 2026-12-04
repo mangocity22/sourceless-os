@@ -2274,6 +2274,7 @@ void SystemBackend::refreshPersonalization()
         QString currentTheme;
         QVariantList themes;
         QVariantList wallpapers;
+        QString currentWallpaper;
         bool blurEnabled = true;
         bool animationsEnabled = true;
         bool startupSoundEnabled = true;
@@ -2652,7 +2653,8 @@ void SystemBackend::applyTheme(const QString &themeId)
 
         // Sync GTK3/GTK4 light vs dark preference so Chromium/Discover/Flatpaks match
         const bool isLight = (themeId == QStringLiteral("SourcelessLunaria"));
-        for (const QString &gtkSub : {QStringLiteral("/.config/gtk-3.0"), QStringLiteral("/.config/gtk-4.0")}) {
+        const QStringList gtkSubs = {QStringLiteral("/.config/gtk-3.0"), QStringLiteral("/.config/gtk-4.0")};
+        for (const QString &gtkSub : gtkSubs) {
             QDir().mkpath(homePath + gtkSub);
             QFile gf(homePath + gtkSub + QStringLiteral("/settings.ini"));
             if (gf.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
@@ -2711,7 +2713,8 @@ void SystemBackend::setAnimationsEnabled(bool enabled)
          QStringLiteral("--group"), QStringLiteral("KDE"),
          QStringLiteral("--key"), QStringLiteral("AnimationDurationFactor"),
          enabled ? QStringLiteral("0.75") : QStringLiteral("0")}, 1500);
-    for (const QString &pluginKey : {QStringLiteral("scaleEnabled"), QStringLiteral("magiclampEnabled"), QStringLiteral("slideEnabled")}) {
+    const QStringList pluginKeys = {QStringLiteral("scaleEnabled"), QStringLiteral("magiclampEnabled"), QStringLiteral("slideEnabled")};
+    for (const QString &pluginKey : pluginKeys) {
         runCommand(QStringLiteral("kwriteconfig6"),
             {QStringLiteral("--file"), QStringLiteral("kwinrc"),
              QStringLiteral("--group"), QStringLiteral("Plugins"),
