@@ -3229,6 +3229,24 @@ void SystemBackend::launchEmergencyTerminal()
     notifyStatus(QStringLiteral("Opening Support Authorization prompt..."));
 }
 
+void SystemBackend::launchTerminalSandbox()
+{
+    runDetached(QStringLiteral("/usr/bin/sourceless-terminal-sandbox"), {QStringLiteral("--launch")});
+    notifyStatus(QStringLiteral("Launching isolated Terminal Sandbox..."));
+}
+
+void SystemBackend::openSandboxFolder()
+{
+    runDetached(QStringLiteral("/usr/bin/sourceless-terminal-sandbox"), {QStringLiteral("--open-folder")});
+    notifyStatus(QStringLiteral("Opening ~/Sandbox workspace folder..."));
+}
+
+void SystemBackend::resetTerminalSandbox()
+{
+    runDetached(QStringLiteral("/usr/bin/sourceless-terminal-sandbox"), {QStringLiteral("--reset")});
+    notifyStatus(QStringLiteral("Opening Terminal Sandbox reset dialog..."));
+}
+
 void SystemBackend::runQuickSecurityScan()
 {
     notifyStatus(QStringLiteral("Running YARA threat scan on ~/Downloads and ~/.config..."));

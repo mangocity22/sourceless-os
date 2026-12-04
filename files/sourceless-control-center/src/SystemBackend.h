@@ -379,6 +379,9 @@ public:
 
     // Security & Support controls
     Q_INVOKABLE void launchEmergencyTerminal();
+    Q_INVOKABLE void launchTerminalSandbox();
+    Q_INVOKABLE void openSandboxFolder();
+    Q_INVOKABLE void resetTerminalSandbox();
     Q_INVOKABLE void runQuickSecurityScan();
     Q_INVOKABLE void resetDesktopLayout();
 

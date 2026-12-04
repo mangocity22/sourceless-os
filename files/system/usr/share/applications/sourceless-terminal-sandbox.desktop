@@ -1,0 +1,21 @@
+[Desktop Entry]
+Name=Terminal Sandbox
+GenericName=Isolated CLI Sandbox
+Comment=Safe Ubuntu CLI environment isolated from the SourceLess host OS
+Exec=/usr/bin/sourceless-terminal-sandbox
+Icon=utilities-terminal
+Type=Application
+Categories=System;TerminalEmulator;Utility;
+Keywords=terminal;sandbox;ubuntu;cli;shell;bash;podman;container;
+StartupNotify=true
+Actions=OpenFolder;ResetSandbox;
+
+[Desktop Action OpenFolder]
+Name=Open Sandbox Folder (~/Sandbox)
+Exec=/usr/bin/sourceless-terminal-sandbox --open-folder
+Icon=folder-open
+
+[Desktop Action ResetSandbox]
+Name=Reset Terminal Sandbox
+Exec=/usr/bin/sourceless-terminal-sandbox --reset
+Icon=edit-clear-history

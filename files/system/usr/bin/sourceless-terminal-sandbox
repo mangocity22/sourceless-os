@@ -1,0 +1,82 @@
+#!/usr/bin/bash
+# SourceLess Terminal Sandbox — Desktop & Control Center Launcher
+# Supports:
+#   (no args)      : Launch Konsole directly into the isolated Ubuntu sandbox
+#   --open-folder  : Create/open ~/Sandbox in the file manager
+#   --reset        : Prompt user to reset container only or wipe ~/Sandbox too
+#   --reset-force  : Non-interactive container reset (keeps ~/Sandbox)
+
+set -u
+
+CONTAINER_NAME="sourceless-sandbox"
+SANDBOX_DIR="$HOME/Sandbox"
+KONSOLE_BIN="/usr/bin/konsole.real"
+SANDBOX_PROFILE="/usr/share/sourceless/konsole/Sandbox.profile"
+SANDBOX_ENTRY="/usr/bin/sourceless-terminal-sandbox-entry"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+SESSION_DIR="$RUNTIME_DIR/sourceless-sandbox-sessions"
+
+if [ ! -x "$KONSOLE_BIN" ]; then
+    KONSOLE_BIN="/usr/bin/konsole"
+fi
+
+stop_and_remove_container() {
+    rm -f "$SESSION_DIR"/*.lock 2>/dev/null || true
+    podman stop -t 2 "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    podman rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+}
+
+case "${1:-}" in
+    --open-folder)
+        mkdir -p "$SANDBOX_DIR"
+        if command -v dolphin >/dev/null 2>&1; then
+            exec dolphin "$SANDBOX_DIR"
+        elif command -v xdg-open >/dev/null 2>&1; then
+            exec xdg-open "$SANDBOX_DIR"
+        else
+            kdialog --msgbox "Sandbox folder location: $SANDBOX_DIR" --title "Terminal Sandbox" 2>/dev/null || true
+            exit 0
+        fi
+        ;;
+
+    --reset)
+        kdialog --title "Reset Terminal Sandbox" \
+            --yes-label "Reset System Only (Keep ~/Sandbox)" \
+            --no-label "Full Wipe (Delete ~/Sandbox Files)" \
+            --cancel-label "Cancel" \
+            --yesnocancel "Choose how to reset your Terminal Sandbox:\n\n• Reset System Only: Rebuilds the clean Ubuntu container while keeping your files in ~/Sandbox.\n• Full Wipe: Rebuilds the container AND permanently deletes all files in ~/Sandbox."
+        CHOICE=$?
+        if [ "$CHOICE" -eq 0 ]; then
+            stop_and_remove_container
+            kdialog --passivepopup "Terminal Sandbox container has been reset. Your ~/Sandbox files were kept." 5 --title "Terminal Sandbox" 2>/dev/null || true
+        elif [ "$CHOICE" -eq 1 ]; then
+            kdialog --warningyesno "Are you sure you want to permanently delete all files inside:\n$SANDBOX_DIR?" --title "Confirm Full Wipe"
+            if [ $? -eq 0 ]; then
+                stop_and_remove_container
+                rm -rf "$SANDBOX_DIR"
+                mkdir -p "$SANDBOX_DIR"
+                kdialog --passivepopup "Terminal Sandbox and ~/Sandbox files have been completely wiped." 5 --title "Terminal Sandbox" 2>/dev/null || true
+            fi
+        fi
+        exit 0
+        ;;
+
+    --reset-force)
+        stop_and_remove_container
+        exit 0
+        ;;
+
+    ""|--launch)
+        mkdir -p "$SANDBOX_DIR"
+        if [ -f "$SANDBOX_PROFILE" ]; then
+            exec "$KONSOLE_BIN" --separate --profile "$SANDBOX_PROFILE" -e "$SANDBOX_ENTRY"
+        else
+            exec "$KONSOLE_BIN" --separate -e "$SANDBOX_ENTRY"
+        fi
+        ;;
+
+    *)
+        echo "Usage: $0 [--launch|--open-folder|--reset|--reset-force]"
+        exit 1
+        ;;
+esac

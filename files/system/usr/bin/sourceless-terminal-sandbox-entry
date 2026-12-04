@@ -1,0 +1,126 @@
+#!/usr/bin/bash
+# SourceLess Terminal Sandbox — Interactive Container Entrypoint
+# Launches or attaches to a rootless Ubuntu 24.04 Podman sandbox mounted only to ~/Sandbox.
+# Automatically stops the container (0 MB RAM / 0% CPU) when the last sandbox window closes.
+
+set -u
+
+CONTAINER_NAME="sourceless-sandbox"
+IMAGE_NAME="docker.io/library/ubuntu:24.04"
+SANDBOX_DIR="$HOME/Sandbox"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+SESSION_DIR="$RUNTIME_DIR/sourceless-sandbox-sessions"
+LOCK_FILE="$SESSION_DIR/$$.lock"
+
+mkdir -p "$SANDBOX_DIR" "$SESSION_DIR"
+echo "$$" > "$LOCK_FILE"
+
+cleanup_session() {
+    rm -f "$LOCK_FILE" 2>/dev/null || true
+    local active=0
+    local f pid
+    for f in "$SESSION_DIR"/*.lock; do
+        [ -e "$f" ] || continue
+        pid=$(cat "$f" 2>/dev/null || true)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            active=$((active + 1))
+        else
+            rm -f "$f" 2>/dev/null || true
+        fi
+    done
+    if [ "$active" -eq 0 ]; then
+        podman stop -t 2 "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup_session EXIT INT TERM HUP
+
+if ! command -v podman >/dev/null 2>&1; then
+    echo "Error: podman is not installed on this system."
+    read -r -p "Press Enter to close..." _
+    exit 1
+fi
+
+# Verify rootless user namespace mappings exist for the current user
+CURRENT_USER="$(id -un)"
+if ! grep -q "^${CURRENT_USER}:" /etc/subuid 2>/dev/null || ! grep -q "^${CURRENT_USER}:" /etc/subgid 2>/dev/null; then
+    echo "Error: Rootless container UID/GID mapping is missing for '$CURRENT_USER'."
+    echo "Please reboot once or contact support to initialize /etc/subuid and /etc/subgid."
+    read -r -p "Press Enter to close..." _
+    exit 1
+fi
+
+# Dynamic resource limits: half of host RAM (clamped 1536..8192 MiB), half of CPUs (clamped 1..4)
+TOTAL_RAM_KB=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 8388608)
+RAM_LIMIT_MB=$(( TOTAL_RAM_KB / 1024 / 2 ))
+if [ "$RAM_LIMIT_MB" -lt 1536 ]; then RAM_LIMIT_MB=1536; fi
+if [ "$RAM_LIMIT_MB" -gt 8192 ]; then RAM_LIMIT_MB=8192; fi
+
+TOTAL_CPUS=$(nproc 2>/dev/null || echo 2)
+CPU_LIMIT=$(( TOTAL_CPUS / 2 ))
+if [ "$CPU_LIMIT" -lt 1 ]; then CPU_LIMIT=1; fi
+if [ "$CPU_LIMIT" -gt 4 ]; then CPU_LIMIT=4; fi
+
+if ! podman container exists "$CONTAINER_NAME" 2>/dev/null; then
+    if ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
+        echo "============================================================"
+        echo "  SourceLess Terminal Sandbox - First-Time Setup"
+        echo "============================================================"
+        echo "Downloading Ubuntu 24.04 LTS container image (~30 MB)..."
+        echo "Host OS, personal files, and credentials remain isolated."
+        echo ""
+        if ! podman pull "$IMAGE_NAME"; then
+            echo ""
+            echo "Failed to pull $IMAGE_NAME. Check your internet connection."
+            read -r -p "Press Enter to close..." _
+            exit 1
+        fi
+        echo ""
+    fi
+
+    echo "Creating isolated sandbox container..."
+    if ! podman run -d \
+        --name "$CONTAINER_NAME" \
+        --hostname sourceless-sandbox \
+        --memory "${RAM_LIMIT_MB}m" \
+        --cpus "$CPU_LIMIT" \
+        --pids-limit 256 \
+        --security-opt no-new-privileges:true \
+        --cap-drop=ALL \
+        --cap-add=CHOWN \
+        --cap-add=DAC_OVERRIDE \
+        --cap-add=FOWNER \
+        --cap-add=FSETID \
+        --cap-add=KILL \
+        --cap-add=SETUID \
+        --cap-add=SETGID \
+        --cap-add=NET_BIND_SERVICE \
+        -v "$SANDBOX_DIR:/workspace:z" \
+        -w /workspace \
+        "$IMAGE_NAME" \
+        /bin/sh -c 'trap "exit 0" TERM INT; while :; do sleep 86400 & wait $!; done' >/dev/null; then
+        echo "Failed to create sandbox container."
+        read -r -p "Press Enter to close..." _
+        exit 1
+    fi
+else
+    IS_RUNNING=$(podman inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null || echo "false")
+    if [ "$IS_RUNNING" != "true" ]; then
+        if ! podman start "$CONTAINER_NAME" >/dev/null; then
+            echo "Failed to start sandbox container. Try Reset Sandbox in Control Center."
+            read -r -p "Press Enter to close..." _
+            exit 1
+        fi
+    fi
+fi
+
+echo "------------------------------------------------------------"
+echo " SourceLess Terminal Sandbox (Ubuntu 24.04 LTS)"
+echo " Shared Folder : ~/Sandbox  <->  /workspace"
+echo " Resources     : ${RAM_LIMIT_MB} MiB RAM max, ${CPU_LIMIT} vCPU max"
+echo " Tip           : apt update && apt install <package>"
+echo " Isolation     : Host OS and private files stay protected"
+echo "------------------------------------------------------------"
+
+podman exec -it -w /workspace -e TERM="${TERM:-xterm-256color}" "$CONTAINER_NAME" /bin/bash
+EXIT_CODE=$?
+exit $EXIT_CODE

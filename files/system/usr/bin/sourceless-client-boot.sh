@@ -42,9 +42,24 @@ persist_unlock_secret() {
     rm -f "$UNLOCK_USED_FLAG"
 }
 
-# 1. Automatic wheel membership revocation for all standard users UID >= 1000
+# 1. Automatic wheel membership revocation and rootless sandbox provisioning for standard users (UID >= 1000)
+touch /etc/subuid /etc/subgid
+chmod 644 /etc/subuid /etc/subgid
 for u in $(awk -F: '$3 >= 1000 && $1 != "nobody" && $1 != "liveuser" && $1 != "sourceless-setup" {print $1}' /etc/passwd); do
     gpasswd -d "$u" wheel 2>/dev/null || true
+    if ! grep -q "^${u}:" /etc/subuid 2>/dev/null; then
+        NEXT_SUBUID=$(awk -F: 'BEGIN{max=100000} NF>=3 && ($2+$3)>max {max=$2+$3} END{print max}' /etc/subuid)
+        echo "${u}:${NEXT_SUBUID}:65536" >> /etc/subuid
+    fi
+    if ! grep -q "^${u}:" /etc/subgid 2>/dev/null; then
+        NEXT_SUBGID=$(awk -F: 'BEGIN{max=100000} NF>=3 && ($2+$3)>max {max=$2+$3} END{print max}' /etc/subgid)
+        echo "${u}:${NEXT_SUBGID}:65536" >> /etc/subgid
+    fi
+    U_HOME=$(getent passwd "$u" | cut -d: -f6)
+    if [ -n "$U_HOME" ] && [ -d "$U_HOME" ] && [ ! -d "$U_HOME/Sandbox" ]; then
+        mkdir -p "$U_HOME/Sandbox"
+        chown "$u:$u" "$U_HOME/Sandbox" 2>/dev/null || true
+    fi
 done
 
 # 2. Secure autostart directories

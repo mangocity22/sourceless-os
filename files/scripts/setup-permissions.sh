@@ -23,7 +23,7 @@ cat << 'EOF' > /usr/bin/konsole
 if [ -f /tmp/sourceless_support_active ] || [ -f /var/run/sourceless_support_active ]; then
     exec /usr/bin/konsole.real "$@"
 else
-    kdialog --error "Access Denied. Terminal execution is restricted on SourceLess OS." --title "Security Policy"
+    kdialog --error "Access Denied. Host terminal is restricted on SourceLess OS. Open 'Terminal Sandbox' from the Applications menu or Control Center for an isolated CLI." --title "Security Policy"
     exit 1
 fi
 EOF
@@ -179,6 +179,10 @@ rm -f /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service 2>/de
 chmod 755 /usr/bin/sourceless-guard 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-downloads-watcher 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-sandbox 2>/dev/null || true
+chmod 755 /usr/bin/sourceless-terminal-sandbox 2>/dev/null || true
+chmod 755 /usr/bin/sourceless-terminal-sandbox-entry 2>/dev/null || true
+chmod 644 /usr/share/sourceless/konsole/Sandbox.profile 2>/dev/null || true
+chmod 644 /usr/share/applications/sourceless-terminal-sandbox.desktop 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-job-runner 2>/dev/null || true
 
 mkdir -p /var/quarantine

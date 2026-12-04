@@ -57,6 +57,20 @@ if ! id "$USERNAME" >/dev/null 2>&1; then
     useradd -m -d "/var/home/${USERNAME}" -G users -s /bin/bash -c "$FULLNAME" "$USERNAME"
 fi
 
+# Provision rootless Podman subuid/subgid ranges and workspace for Terminal Sandbox
+touch /etc/subuid /etc/subgid
+chmod 644 /etc/subuid /etc/subgid
+if ! grep -q "^${USERNAME}:" /etc/subuid 2>/dev/null; then
+    NEXT_SUBUID=$(awk -F: 'BEGIN{max=100000} NF>=3 && ($2+$3)>max {max=$2+$3} END{print max}' /etc/subuid)
+    echo "${USERNAME}:${NEXT_SUBUID}:65536" >> /etc/subuid
+fi
+if ! grep -q "^${USERNAME}:" /etc/subgid 2>/dev/null; then
+    NEXT_SUBGID=$(awk -F: 'BEGIN{max=100000} NF>=3 && ($2+$3)>max {max=$2+$3} END{print max}' /etc/subgid)
+    echo "${USERNAME}:${NEXT_SUBGID}:65536" >> /etc/subgid
+fi
+mkdir -p "/var/home/${USERNAME}/Sandbox"
+chown "${USERNAME}:${USERNAME}" "/var/home/${USERNAME}/Sandbox" 2>/dev/null || true
+
 printf '%s:%s\n' "$USERNAME" "$NEW_PASS" | chpasswd
 hostnamectl set-hostname "$HOSTNAME_VAL" 2>/dev/null || echo "$HOSTNAME_VAL" > /etc/hostname
 

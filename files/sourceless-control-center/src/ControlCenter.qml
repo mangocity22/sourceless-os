@@ -136,6 +136,8 @@ ApplicationWindow {
           keywords: "yara malware virus threat scanner scan downloads autostart infostealer antivirus protectie scanare" },
         { title: "Security Audit Findings", subtitle: "Privacy & security • Audit", pageIdx: 7, sectionKey: "audit", iconName: "security-high",
           keywords: "audit findings events alerts logs warnings security" },
+        { title: "Isolated Terminal Sandbox", subtitle: "Privacy & security • CLI Sandbox", pageIdx: 7, sectionKey: "sandbox", iconName: "terminal",
+          keywords: "terminal sandbox cli ubuntu bash apt container podman reset workspace folder developer isolated" },
         { title: "Emergency Technician Support Terminal", subtitle: "Privacy & security • Support", pageIdx: 7, sectionKey: "support", iconName: "terminal",
           keywords: "support session technician emergency terminal shell console unlock key konsole suport tehnic" },
 
@@ -3512,6 +3514,51 @@ ApplicationWindow {
                                         color: modelData.severity === "critical" ? root.statusRed : root.textMain
                                         font.pixelSize: 13
                                         font.bold: modelData.severity === "critical"
+                                    }
+                                }
+                            }
+                        }
+
+                        // Isolated Terminal Sandbox
+                        Label { text: "Isolated Terminal Sandbox"; color: root.textMain; font.pixelSize: 16; font.bold: true }
+
+                        SettingCard {
+                            id: cardSandbox
+                            sectionKey: "sandbox"
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+                                CyberIcon { iconName: "terminal"; width: 26; height: 26 }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label {
+                                        text: "Terminal Sandbox (Ubuntu 24.04 CLI)"
+                                        color: root.textMain
+                                        font.pixelSize: 14
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: "Isolated Linux terminal for installing tools and running commands safely. Shares only ~/Sandbox and stops automatically when closed (0 MB RAM)."
+                                        color: root.textMuted
+                                        font.pixelSize: 12
+                                    }
+                                }
+                                RowLayout {
+                                    spacing: 8
+                                    ActionButton {
+                                        labelText: "Open Terminal"
+                                        onTriggered: backend.launchTerminalSandbox()
+                                    }
+                                    ActionButton {
+                                        labelText: "~/Sandbox Folder"
+                                        onTriggered: backend.openSandboxFolder()
+                                    }
+                                    ActionButton {
+                                        labelText: "Reset Sandbox"
+                                        onTriggered: backend.resetTerminalSandbox()
                                     }
                                 }
                             }
