@@ -14,6 +14,7 @@ import sys
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
     QColor,
+    QIcon,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -94,13 +95,14 @@ class HeroGraphic(QWidget):
     def __init__(self, slide_idx, parent=None):
         super().__init__(parent)
         self.slide_idx = slide_idx
-        self.setFixedSize(260, 260)
+        self.setFixedSize(230, 230)
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        w, h = self.width(), self.height()
-        cx, cy = w / 2.0, h / 2.0
+        p.scale(self.width() / 260.0, self.height() / 260.0)
+        w, h = 260, 260
+        cx, cy = 130.0, 130.0
 
         # Background glass circle + radial halo
         halo = QRadialGradient(QPointF(cx, cy), 125)
@@ -304,9 +306,19 @@ class WelcomeCenterWindow(QMainWindow):
         super().__init__()
         self._drag_pos = None
         self.setWindowTitle("Welcome to SourceLess OS")
-        self.setFixedSize(920, 600)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        screen = QApplication.primaryScreen()
+        avail = screen.availableGeometry() if screen is not None else QRectF(0, 0, 1280, 720).toRect()
+        target_w = min(880, max(760, avail.width() - 48))
+        target_h = min(540, max(480, avail.height() - 48))
+        self.setMinimumSize(min(760, target_w), min(460, target_h))
+        self.resize(target_w, target_h)
+        self.move(
+            avail.x() + max(0, (avail.width() - target_w) // 2),
+            avail.y() + max(0, (avail.height() - target_h) // 2),
+        )
 
         self._build_ui()
         self._apply_styles()
@@ -334,19 +346,22 @@ class WelcomeCenterWindow(QMainWindow):
         main_lay.setContentsMargins(0, 0, 0, 0)
         main_lay.setSpacing(0)
 
-        # Custom Draggable Title Bar
+        # Custom Draggable Title Bar (uses Wayland startSystemMove + X11 fallback)
         title_bar = QFrame()
         title_bar.setObjectName("titleBar")
-        title_bar.setFixedHeight(52)
+        title_bar.setFixedHeight(50)
+        title_bar.setCursor(Qt.CursorShape.OpenHandCursor)
         title_bar.mousePressEvent = self._header_mouse_press
         title_bar.mouseMoveEvent = self._header_mouse_move
+        title_bar.mouseReleaseEvent = self._header_mouse_release
         tb_lay = QHBoxLayout(title_bar)
-        tb_lay.setContentsMargins(22, 0, 16, 0)
+        tb_lay.setContentsMargins(20, 0, 16, 0)
         tb_lay.setSpacing(10)
 
         logo_path = self._find_logo()
         if logo_path:
             logo_lbl = QLabel()
+            logo_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             logo_lbl.setPixmap(
                 QPixmap(logo_path).scaled(
                     22, 22, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
@@ -356,10 +371,14 @@ class WelcomeCenterWindow(QMainWindow):
 
         tb_title = QLabel("SOURCELESS WELCOME CENTER")
         tb_title.setObjectName("tbTitle")
+        tb_title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         tb_lay.addWidget(tb_title)
 
         ver_badge = QLabel(f"v{read_os_version()}  •  {socket.gethostname()}")
         ver_badge.setObjectName("verBadge")
+        ver_badge.setFixedHeight(24)
+        ver_badge.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        ver_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         tb_lay.addWidget(ver_badge)
 
         tb_lay.addStretch(1)
@@ -495,13 +514,39 @@ class WelcomeCenterWindow(QMainWindow):
         lay.addLayout(right_col, stretch=1)
         return w
 
+    def _begin_drag(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        wh = self.windowHandle()
+        if wh is not None and wh.startSystemMove():
+            self._drag_pos = None
+            event.accept()
+            return
+        self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        event.accept()
+
     def _header_mouse_press(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        self._begin_drag(event)
 
     def _header_mouse_move(self, event):
         if self._drag_pos is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             self.move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+
+    def _header_mouse_release(self, _event):
+        self._drag_pos = None
+
+    def mousePressEvent(self, event):
+        self._begin_drag(event)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        self._header_mouse_move(event)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_pos = None
+        super().mouseReleaseEvent(event)
 
     def _go_to(self, idx):
         self.stack.setCurrentIndex(idx)
@@ -561,10 +606,10 @@ class WelcomeCenterWindow(QMainWindow):
             }
             #verBadge {
                 color: #949BC0;
-                background-color: rgba(255, 255, 255, 0.05);
-                border: 1px solid rgba(255, 255, 255, 0.10);
-                border-radius: 999px;
-                padding: 3px 10px;
+                background-color: rgba(255, 255, 255, 0.06);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 12px;
+                padding: 0px 10px;
                 font-size: 11px;
                 font-weight: 600;
             }
@@ -572,6 +617,9 @@ class WelcomeCenterWindow(QMainWindow):
                 background-color: rgba(255, 255, 255, 0.06);
                 border: 1px solid rgba(255, 255, 255, 0.12);
                 border-radius: 14px;
+                padding: 0px;
+                min-width: 28px;
+                min-height: 28px;
                 color: #E8ECFF;
                 font-size: 13px;
                 font-weight: 700;
@@ -669,6 +717,13 @@ def main():
     if "--autostart" in sys.argv and should_skip_autostart():
         sys.exit(0)
     app = QApplication(sys.argv)
+    app.setDesktopFileName("sourceless-welcome")
+    app.setApplicationName("Welcome to SourceLess OS")
+    icon = QIcon.fromTheme("sourceless-welcome")
+    if icon.isNull() and os.path.exists("/usr/share/icons/hicolor/scalable/apps/sourceless-welcome.svg"):
+        icon = QIcon("/usr/share/icons/hicolor/scalable/apps/sourceless-welcome.svg")
+    if not icon.isNull():
+        app.setWindowIcon(icon)
     win = WelcomeCenterWindow()
     win.show()
     sys.exit(app.exec())
