@@ -2,6 +2,7 @@
 ColorScheme=SourcelessGlass
 
 [KDE]
+AnimationDurationFactor=0.75
 LookAndFeelPackage=org.sourceless.desktop
 widgetStyle=kvantum
 

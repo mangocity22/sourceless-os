@@ -42,6 +42,8 @@ Item {
         source: useCustomButtonImage ? Plasmoid.configuration.customButtonImage : Plasmoid.configuration.icon
 
         active: mouseArea.containsMouse
+        scale: mouseArea.pressed ? 0.90 : (mouseArea.containsMouse ? 1.10 : 1.0)
+        Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack } }
 
         smooth: true
 
@@ -52,7 +54,7 @@ Item {
           height: 3 * 1
           radius: 10
           y: parent.height + height
-          color: Plasmoid.configuration.indicatorColor
+          color: Kirigami.Theme.highlightColor
           visible: Plasmoid.configuration.activationIndicator
 
           states: [
@@ -74,7 +76,7 @@ Item {
           ]
           transitions: [
             Transition {
-              NumberAnimation { properties: 'width'; duration: 60}
+              NumberAnimation { properties: 'width'; duration: 180; easing.type: Easing.OutCubic }
             }
           ]
         }

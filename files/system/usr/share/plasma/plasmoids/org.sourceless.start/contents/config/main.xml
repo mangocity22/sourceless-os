@@ -60,7 +60,7 @@
     </entry>
     <entry name="enableGlow" type="Bool">
       <label>Gives the launcher elements some glow.</label>
-      <default>false</default>
+      <default>true</default>
     </entry>
     <entry name="glowColor" type="Int">
       <label>Color of the glow</label>

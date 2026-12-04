@@ -74,6 +74,10 @@ PlasmaCore.Dialog {
             var pos = popupPosition(width, height);
             x = pos.x;
             y = pos.y;
+            mainItem.opacity = 0;
+            mainItem.scale = 0.96;
+            mainSlide.y = 12;
+            openAnim.restart();
             requestActivate();
         }
     }
@@ -134,15 +138,23 @@ PlasmaCore.Dialog {
           y: - root.margins.top
           width: parent.width + root.margins.left + root.margins.right
           height: parent.height + root.margins.top + root.margins.bottom
+          transform: Translate { id: mainSlide; y: 0 }
+
+          ParallelAnimation {
+            id: openAnim
+            NumberAnimation { target: mainItem; property: "opacity"; from: 0.0; to: 1.0; duration: 175; easing.type: Easing.OutCubic }
+            NumberAnimation { target: mainItem; property: "scale"; from: 0.96; to: 1.0; duration: 190; easing.type: Easing.OutCubic }
+            NumberAnimation { target: mainSlide; property: "y"; from: 12; to: 0; duration: 190; easing.type: Easing.OutCubic }
+          }
 
           Rectangle {
             id: menuBackgroundBorder
             anchors.fill: parent
             radius: root.cornerRadius
             gradient: Gradient {
-              GradientStop { position: 0.0; color: Qt.rgba(0.655, 1.0, 0.322, 0.42) }
-              GradientStop { position: 0.5; color: Qt.rgba(0.376, 0.329, 0.949, 0.48) }
-              GradientStop { position: 1.0; color: Qt.rgba(0.165, 0.765, 0.635, 0.42) }
+              GradientStop { position: 0.0; color: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.55) }
+              GradientStop { position: 0.5; color: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.28) }
+              GradientStop { position: 1.0; color: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.55) }
             }
 
             Rectangle {
@@ -150,7 +162,10 @@ PlasmaCore.Dialog {
               anchors.fill: parent
               anchors.margins: 1.5
               radius: root.cornerRadius - 1.5
-              color: Qt.rgba(0.055, 0.07, 0.12, 0.90)
+              color: Qt.rgba(Kirigami.Theme.backgroundColor.r,
+                             Kirigami.Theme.backgroundColor.g,
+                             Kirigami.Theme.backgroundColor.b,
+                             0.90)
             }
           }
 

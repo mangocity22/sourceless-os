@@ -1,11 +1,31 @@
 [Effect-blur]
-BlurStrength=10
+BlurStrength=11
 NoiseStrength=1
+
+[Effect-magiclamp]
+AnimationDuration=230
+
+[Effect-scale]
+Duration=180
+InScale=0.90
+OutScale=0.92
+
+[Effect-slide]
+HorizontalGap=35
+VerticalGap=20
+SlideBackground=true
 
 [Plugins]
 blurEnabled=true
 contrastEnabled=true
 invertEnabled=true
+magiclampEnabled=true
+scaleEnabled=true
+slideEnabled=true
+fadingpopupsEnabled=true
+sheetEnabled=true
+translucencyEnabled=true
+overviewEnabled=true
 
 [org.kde.kdecoration2]
 library=org.kde.kwin.aurorae

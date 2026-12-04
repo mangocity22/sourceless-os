@@ -11,7 +11,7 @@ import socket
 import subprocess
 import sys
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QTimer, Qt
 from PyQt6.QtGui import (
     QColor,
     QIcon,
@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -90,25 +91,34 @@ def launch_detached(cmd):
 
 
 class HeroGraphic(QWidget):
-    """Resolution-independent vector hero artwork for each Welcome Center slide."""
+    """Animated 30 FPS resolution-independent vector hero artwork for each slide."""
 
     def __init__(self, slide_idx, parent=None):
         super().__init__(parent)
         self.slide_idx = slide_idx
+        self._phase = float(slide_idx) * 0.9
         self.setFixedSize(230, 230)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(33)
+
+    def _tick(self):
+        self._phase += 0.055
+        if self.isVisible():
+            self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.scale(self.width() / 260.0, self.height() / 260.0)
         w, h = 260, 260
-        cx, cy = 130.0, 130.0
+        cx, cy = 130.0, 130.0 + 4.0 * math.sin(self._phase)
 
-        # Background glass circle + radial halo
-        halo = QRadialGradient(QPointF(cx, cy), 125)
-        halo_colors = ["#6054F2", "#2AC3A2", "#A7FF52", "#38BDF8", "#7368F7"]
+        # Breathing radial halo
+        halo = QRadialGradient(QPointF(130.0, 130.0), 125)
+        halo_colors = ["#6054F2", "#2AC3A2", "#A7FF52", "#38BDF8"]
         hc = QColor(halo_colors[self.slide_idx % len(halo_colors)])
-        hc.setAlpha(78)
+        hc.setAlpha(int(78 + 22 * math.sin(self._phase * 0.8)))
         halo.setColorAt(0.0, hc)
         halo.setColorAt(1.0, QColor(0, 0, 0, 0))
         p.fillRect(0, 0, w, h, halo)
@@ -120,6 +130,13 @@ class HeroGraphic(QWidget):
         ring_grad.setColorAt(1.0, QColor("#2AC3A2"))
         p.setPen(QPen(ring_grad, 1.8))
         p.drawRoundedRect(QRectF(26, 26, 208, 208), 38, 38)
+
+        # Subtle orbiting telemetry node
+        ox = 130.0 + 86.0 * math.cos(self._phase * 0.65)
+        oy = 130.0 + 86.0 * math.sin(self._phase * 0.65)
+        p.setBrush(QColor("#A7FF52"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(ox, oy), 3.2, 3.2)
 
         if self.slide_idx == 0:
             # Obsidian prism rings + SourceLess star
@@ -540,6 +557,17 @@ class WelcomeCenterWindow(QMainWindow):
 
     def _go_to(self, idx):
         self.stack.setCurrentIndex(idx)
+        cur_w = self.stack.currentWidget()
+        if cur_w is not None:
+            eff = QGraphicsOpacityEffect(cur_w)
+            cur_w.setGraphicsEffect(eff)
+            anim = QPropertyAnimation(eff, b"opacity", cur_w)
+            anim.setDuration(190)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.finished.connect(lambda: cur_w.setGraphicsEffect(None))
+            anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
         for i, dot in enumerate(self._dots):
             active = i == idx
             dot.setFixedSize(22 if active else 10, 10)

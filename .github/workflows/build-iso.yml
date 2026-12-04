@@ -24,17 +24,34 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 1. Check runner disk space and prune stale container layers only when usage exceeds 70%
+      # 1. Clean orphaned temp blobs and ensure sufficient rootless/root storage before ISO build
       - name: Check Runner Disk Space
         run: |
           echo "Runner disk usage before build:"
-          df -h /
+          df -h / /var/tmp
+          sudo rm -rf /var/tmp/container_images_storage* /var/tmp/buildah* /tmp/container_images_storage* /tmp/buildah* 2>/dev/null || true
+          podman container prune --force 2>/dev/null || true
+          podman image prune --force 2>/dev/null || true
+          sudo podman container prune --force 2>/dev/null || true
+          sudo podman image prune --force 2>/dev/null || true
           DISK_PCT=$(df --output=pcent / | tail -1 | tr -dc '0-9')
-          if [ "${DISK_PCT:-0}" -gt 70 ]; then
-            echo "Disk usage above 70%; pruning unused container images..."
+          AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          VARTMP_AVAIL_GB=$(df -BG --output=avail /var/tmp | tail -1 | tr -dc '0-9')
+          echo "Usage: ${DISK_PCT}% | Free /: ${AVAIL_GB}G | Free /var/tmp: ${VARTMP_AVAIL_GB}G"
+          if [ "${DISK_PCT:-0}" -gt 65 ] || [ "${AVAIL_GB:-0}" -lt 20 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 20 ]; then
+            echo "Insufficient free disk space; pruning rootless and root container storage..."
+            podman system prune --all --force 2>/dev/null || true
+            buildah rmi --all --force 2>/dev/null || true
             sudo podman system prune --all --force 2>/dev/null || true
+            sudo buildah rmi --all --force 2>/dev/null || true
             sudo docker system prune --all --force --volumes 2>/dev/null || true
-            df -h /
+            AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+            if [ "${AVAIL_GB:-0}" -lt 15 ]; then
+              echo "Free space still below 15G (${AVAIL_GB}G); pruning Podman volumes..."
+              podman system prune --all --volumes --force 2>/dev/null || true
+              sudo podman system prune --all --volumes --force 2>/dev/null || true
+            fi
+            df -h / /var/tmp
           fi
 
       # 2. Target self-hosted Zot registry image and detect Fedora VERSION_ID
@@ -60,16 +77,27 @@ jobs:
           image-ref: ${{ steps.meta.outputs.image }}
           iso-dest: ${{ runner.temp }}/sourceless-os-live.iso
 
-      # 4. Guard runner disk space without wiping cached BlueBuild layers unless usage exceeds 75%
+      # 4. Guard runner disk space across rootless and root container storage
       - name: Guard Runner Disk Space
+        if: always()
         run: |
+          sudo rm -rf /var/tmp/container_images_storage* /var/tmp/buildah* /tmp/container_images_storage* /tmp/buildah* 2>/dev/null || true
+          podman container prune --force 2>/dev/null || true
+          podman image prune --force 2>/dev/null || true
+          sudo podman container prune --force 2>/dev/null || true
+          sudo podman image prune --force 2>/dev/null || true
           DISK_PCT=$(df --output=pcent / | tail -1 | tr -dc '0-9')
-          echo "Root filesystem usage after ISO build: ${DISK_PCT}%"
-          if [ "${DISK_PCT:-0}" -gt 75 ]; then
-            echo "Disk usage above 75%; pruning unused Podman/Docker storage..."
+          AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          VARTMP_AVAIL_GB=$(df -BG --output=avail /var/tmp | tail -1 | tr -dc '0-9')
+          echo "Root filesystem usage after ISO build: ${DISK_PCT}% | Free /: ${AVAIL_GB}G | Free /var/tmp: ${VARTMP_AVAIL_GB}G"
+          if [ "${DISK_PCT:-0}" -gt 70 ] || [ "${AVAIL_GB:-0}" -lt 18 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 18 ]; then
+            echo "Disk space threshold exceeded; pruning rootless and root Podman/Buildah/Docker storage..."
+            podman system prune --all --force 2>/dev/null || true
+            buildah rmi --all --force 2>/dev/null || true
             sudo podman system prune --all --force 2>/dev/null || true
-            sudo docker system prune --all --force 2>/dev/null || true
-            df -h /
+            sudo buildah rmi --all --force 2>/dev/null || true
+            sudo docker system prune --all --force --volumes 2>/dev/null || true
+            df -h / /var/tmp
           fi
 
       # 5. Publish raw ISO + SHA256 directly over Proxmox LAN to LXC 106 (updates.srcdev.site/iso/)

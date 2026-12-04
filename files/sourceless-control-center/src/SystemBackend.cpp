@@ -2355,8 +2355,25 @@ void SystemBackend::refreshPersonalization()
                 QStringLiteral("breeze-light"),
                 QStringLiteral("oxygen")
             };
+            const QStringList preferredOrder = {
+                QStringLiteral("SourcelessGlass"),
+                QStringLiteral("SourcelessLunaria"),
+                QStringLiteral("SourcelessCrimson"),
+                QStringLiteral("SourcelessAurora"),
+                QStringLiteral("SourcelessSolaris"),
+                QStringLiteral("SourcelessObsidian")
+            };
             const QDir dtRoot(QStringLiteral("/usr/share/plasma/desktoptheme"));
-            for (const QString &dirName : dtRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            QStringList discoveredDirs = dtRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+            std::sort(discoveredDirs.begin(), discoveredDirs.end(), [&preferredOrder](const QString &a, const QString &b) {
+                int ia = preferredOrder.indexOf(a);
+                int ib = preferredOrder.indexOf(b);
+                if (ia != -1 && ib != -1) return ia < ib;
+                if (ia != -1) return true;
+                if (ib != -1) return false;
+                return a < b;
+            });
+            for (const QString &dirName : discoveredDirs) {
                 if (skipDesktopDirs.contains(dirName, Qt::CaseInsensitive)) {
                     continue;
                 }
@@ -2390,11 +2407,28 @@ void SystemBackend::refreshPersonalization()
                     previewUrl = lnfThumbByDesktopTheme.value(themeId).toString();
                 }
 
+                QStringList swatches = {QStringLiteral("#6054F2"), QStringLiteral("#A7FF52")};
+                QString tag = hasBlur ? QStringLiteral("Glass • Dark") : QStringLiteral("OLED • Zero Blur");
+                if (themeId == QStringLiteral("SourcelessLunaria")) {
+                    swatches = {QStringLiteral("#4F46E5"), QStringLiteral("#0EA5E9")};
+                    tag = QStringLiteral("Glass • Light");
+                } else if (themeId == QStringLiteral("SourcelessCrimson")) {
+                    swatches = {QStringLiteral("#F43F5E"), QStringLiteral("#FB923C")};
+                } else if (themeId == QStringLiteral("SourcelessAurora")) {
+                    swatches = {QStringLiteral("#10B981"), QStringLiteral("#22D3EE")};
+                } else if (themeId == QStringLiteral("SourcelessSolaris")) {
+                    swatches = {QStringLiteral("#F59E0B"), QStringLiteral("#FDE047")};
+                } else if (themeId == QStringLiteral("SourcelessObsidian")) {
+                    swatches = {QStringLiteral("#38BDF8"), QStringLiteral("#0E1118")};
+                }
+
                 QVariantMap theme;
                 theme[QStringLiteral("id")] = themeId;
                 theme[QStringLiteral("name")] = themeName;
                 theme[QStringLiteral("description")] = desc;
                 theme[QStringLiteral("hasBlur")] = hasBlur;
+                theme[QStringLiteral("tag")] = tag;
+                theme[QStringLiteral("swatches")] = swatches;
                 theme[QStringLiteral("previewUrl")] = previewUrl;
                 theme[QStringLiteral("active")] = (themeId == activeTheme);
                 themeList.append(theme);
@@ -2465,6 +2499,26 @@ void SystemBackend::refreshPersonalization()
             }
             snap.wallpapers = wpList;
 
+            // Detect current Plasma desktop wallpaper
+            QString curWp = QStringLiteral("/usr/share/wallpapers/SourceLess/contents/images_dark/3840x2160.jpg");
+            QFile appletsFile(homePath + QStringLiteral("/.config/plasma-org.kde.plasma.desktop-appletsrc"));
+            if (appletsFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                const QString appletsTxt = QString::fromUtf8(appletsFile.readAll());
+                const QRegularExpression wpRe(QStringLiteral("^Image=(.+)$"), QRegularExpression::MultilineOption);
+                QRegularExpressionMatchIterator it = wpRe.globalMatch(appletsTxt);
+                while (it.hasNext()) {
+                    QString val = it.next().captured(1).trimmed();
+                    if (val.startsWith(QStringLiteral("file://"))) {
+                        val = QUrl(val).toLocalFile();
+                    }
+                    if (!val.isEmpty() && QFileInfo::exists(val)) {
+                        curWp = val;
+                    }
+                }
+                appletsFile.close();
+            }
+            snap.currentWallpaper = curWp;
+
             QSettings kwinrc(homePath + QStringLiteral("/.config/kwinrc"), QSettings::IniFormat);
             kwinrc.beginGroup(QStringLiteral("Plugins"));
             snap.blurEnabled = kwinrc.value(QStringLiteral("blurEnabled"), true).toBool();
@@ -2490,11 +2544,41 @@ void SystemBackend::refreshPersonalization()
             m_currentTheme = std::move(snap.currentTheme);
             m_themes = std::move(snap.themes);
             m_wallpapers = std::move(snap.wallpapers);
+            m_currentWallpaper = std::move(snap.currentWallpaper);
             m_blurEnabled = snap.blurEnabled;
             m_animationsEnabled = snap.animationsEnabled;
             m_startupSoundEnabled = snap.startupSoundEnabled;
             emit personalizationChanged();
         });
+}
+
+static QString findPairedWallpaperForTheme(const QString &themeId)
+{
+    QStringList candidates;
+    if (themeId == QStringLiteral("SourcelessLunaria")) {
+        candidates << QStringLiteral("/usr/share/wallpapers/Sourceless-Lunaria-Pearl/contents/images/3840x2160.jpg")
+                   << QStringLiteral("/usr/share/wallpapers/Sourceless-Lunaria-Pearl/contents/images/3840x2160.png");
+    } else if (themeId == QStringLiteral("SourcelessCrimson")) {
+        candidates << QStringLiteral("/usr/share/wallpapers/Sourceless-Crimson-Nebula/contents/images/3840x2160.jpg")
+                   << QStringLiteral("/usr/share/wallpapers/Sourceless-Crimson-Nebula/contents/images/3840x2160.png");
+    } else if (themeId == QStringLiteral("SourcelessAurora")) {
+        candidates << QStringLiteral("/usr/share/wallpapers/Sourceless-Cyber-Aurora/contents/images/3840x2160.jpg")
+                   << QStringLiteral("/usr/share/wallpapers/Sourceless-Cyber-Aurora/contents/images/3840x2160.png");
+    } else if (themeId == QStringLiteral("SourcelessSolaris")) {
+        candidates << QStringLiteral("/usr/share/wallpapers/Sourceless-Solaris-Gold/contents/images/3840x2160.jpg")
+                   << QStringLiteral("/usr/share/wallpapers/Sourceless-Solaris-Gold/contents/images/3840x2160.png");
+    } else if (themeId == QStringLiteral("SourcelessObsidian")) {
+        candidates << QStringLiteral("/usr/share/wallpapers/Sourceless-Dark-Void/contents/images/3840x2160.jpg")
+                   << QStringLiteral("/usr/share/wallpapers/Sourceless-Dark-Carbon/contents/images/3840x2160.jpg");
+    } else {
+        candidates << QStringLiteral("/usr/share/wallpapers/SourceLess/contents/images_dark/3840x2160.jpg");
+    }
+    for (const QString &c : candidates) {
+        if (QFileInfo::exists(c)) {
+            return c;
+        }
+    }
+    return {};
 }
 
 void SystemBackend::applyTheme(const QString &themeId)
@@ -2505,50 +2589,22 @@ void SystemBackend::applyTheme(const QString &themeId)
 
     const QString desktopMeta = QStringLiteral("/usr/share/plasma/desktoptheme/") + themeId + QStringLiteral("/metadata.json");
     const QString lnfMeta = QStringLiteral("/usr/share/plasma/look-and-feel/") + themeId + QStringLiteral("/metadata.json");
-    bool hasBlur = false;
-
+    bool hasBlur = (themeId != QStringLiteral("SourcelessObsidian"));
     if (QFileInfo::exists(desktopMeta)) {
-        runCommand(QStringLiteral("plasma-apply-desktoptheme"), {themeId}, 3000);
-        runCommand(QStringLiteral("kwriteconfig6"),
-            {QStringLiteral("--file"), QStringLiteral("plasmarc"),
-             QStringLiteral("--group"), QStringLiteral("Theme"),
-             QStringLiteral("--key"), QStringLiteral("name"),
-             themeId}, 1500);
-
         const QJsonObject meta = readJsonMetadata(desktopMeta);
-        hasBlur = meta.value(QStringLiteral("BlurEffect")).toObject().value(QStringLiteral("enabled")).toBool(false);
-    } else if (QFileInfo::exists(lnfMeta)) {
-        runCommand(QStringLiteral("plasma-apply-lookandfeel"), {QStringLiteral("-a"), themeId}, 4000);
+        hasBlur = meta.value(QStringLiteral("BlurEffect")).toObject().value(QStringLiteral("enabled")).toBool(hasBlur);
     }
 
-    if (QFileInfo::exists(QStringLiteral("/usr/share/color-schemes/") + themeId + QStringLiteral(".colors"))) {
-        runCommand(QStringLiteral("plasma-apply-colorscheme"), {themeId}, 2000);
-    }
-    if (QFileInfo::exists(QStringLiteral("/usr/share/Kvantum/") + themeId)) {
-        runCommand(QStringLiteral("kwriteconfig6"),
-            {QStringLiteral("--file"), QStringLiteral("Kvantum/kvantum.kvconfig"),
-             QStringLiteral("--group"), QStringLiteral("General"),
-             QStringLiteral("--key"), QStringLiteral("theme"),
-             themeId}, 1500);
-    }
-    if (QFileInfo::exists(QStringLiteral("/usr/share/aurorae/themes/") + themeId)) {
-        runCommand(QStringLiteral("kwriteconfig6"),
-            {QStringLiteral("--file"), QStringLiteral("kwinrc"),
-             QStringLiteral("--group"), QStringLiteral("org.kde.kdecoration2"),
-             QStringLiteral("--key"), QStringLiteral("theme"),
-             QStringLiteral("__aurorae__svg__") + themeId}, 1500);
-    }
+    const QString pairedWallpaper = findPairedWallpaperForTheme(themeId);
+    const QString homePath = QDir::homePath();
 
-    // Automatically match KWin compositor blur to the selected theme's capability
+    // Update UI state synchronously first for zero-stall live theme morphing
     m_blurEnabled = hasBlur;
-    runCommand(QStringLiteral("kwriteconfig6"),
-        {QStringLiteral("--file"), QStringLiteral("kwinrc"),
-         QStringLiteral("--group"), QStringLiteral("Plugins"),
-         QStringLiteral("--key"), QStringLiteral("blurEnabled"),
-         hasBlur ? QStringLiteral("true") : QStringLiteral("false")}, 1500);
-    runDetached(QStringLiteral("qdbus6"), {QStringLiteral("org.kde.KWin"), QStringLiteral("/KWin"), QStringLiteral("reconfigure")});
-
     m_currentTheme = themeId;
+    if (!pairedWallpaper.isEmpty()) {
+        m_currentWallpaper = pairedWallpaper;
+    }
+
     QString displayName = themeId;
     for (int i = 0; i < m_themes.size(); ++i) {
         QVariantMap item = m_themes.at(i).toMap();
@@ -2562,6 +2618,65 @@ void SystemBackend::applyTheme(const QString &themeId)
 
     notifyStatus(QStringLiteral("System theme applied: %1").arg(displayName));
     emit personalizationChanged();
+
+    // Apply KDE, Kvantum, Aurorae, GTK, and Wallpaper asynchronously off the UI thread
+    m_workerPool.start([themeId, desktopMeta, lnfMeta, hasBlur, pairedWallpaper, homePath]() {
+        if (QFileInfo::exists(desktopMeta)) {
+            QProcess::execute(QStringLiteral("plasma-apply-desktoptheme"), {themeId});
+            QProcess::execute(QStringLiteral("kwriteconfig6"),
+                {QStringLiteral("--file"), QStringLiteral("plasmarc"),
+                 QStringLiteral("--group"), QStringLiteral("Theme"),
+                 QStringLiteral("--key"), QStringLiteral("name"),
+                 themeId});
+        } else if (QFileInfo::exists(lnfMeta)) {
+            QProcess::execute(QStringLiteral("plasma-apply-lookandfeel"), {QStringLiteral("-a"), themeId});
+        }
+
+        if (QFileInfo::exists(QStringLiteral("/usr/share/color-schemes/") + themeId + QStringLiteral(".colors"))) {
+            QProcess::execute(QStringLiteral("plasma-apply-colorscheme"), {themeId});
+        }
+        if (QFileInfo::exists(QStringLiteral("/usr/share/Kvantum/") + themeId)) {
+            QProcess::execute(QStringLiteral("kwriteconfig6"),
+                {QStringLiteral("--file"), QStringLiteral("Kvantum/kvantum.kvconfig"),
+                 QStringLiteral("--group"), QStringLiteral("General"),
+                 QStringLiteral("--key"), QStringLiteral("theme"),
+                 themeId});
+        }
+        if (QFileInfo::exists(QStringLiteral("/usr/share/aurorae/themes/") + themeId)) {
+            QProcess::execute(QStringLiteral("kwriteconfig6"),
+                {QStringLiteral("--file"), QStringLiteral("kwinrc"),
+                 QStringLiteral("--group"), QStringLiteral("org.kde.kdecoration2"),
+                 QStringLiteral("--key"), QStringLiteral("theme"),
+                 QStringLiteral("__aurorae__svg__") + themeId});
+        }
+
+        // Sync GTK3/GTK4 light vs dark preference so Chromium/Discover/Flatpaks match
+        const bool isLight = (themeId == QStringLiteral("SourcelessLunaria"));
+        for (const QString &gtkSub : {QStringLiteral("/.config/gtk-3.0"), QStringLiteral("/.config/gtk-4.0")}) {
+            QDir().mkpath(homePath + gtkSub);
+            QFile gf(homePath + gtkSub + QStringLiteral("/settings.ini"));
+            if (gf.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+                QByteArray body = "[Settings]\n";
+                body += isLight ? "gtk-application-prefer-dark-theme=0\ngtk-theme-name=Breeze\n"
+                                : "gtk-application-prefer-dark-theme=1\ngtk-theme-name=Breeze-Dark\n";
+                body += "gtk-icon-theme-name=SourcelessIcons\ngtk-cursor-theme-name=breeze_cursors\ngtk-font-name=Noto Sans 10\n";
+                gf.write(body);
+                gf.close();
+            }
+        }
+
+        QProcess::execute(QStringLiteral("kwriteconfig6"),
+            {QStringLiteral("--file"), QStringLiteral("kwinrc"),
+             QStringLiteral("--group"), QStringLiteral("Plugins"),
+             QStringLiteral("--key"), QStringLiteral("blurEnabled"),
+             hasBlur ? QStringLiteral("true") : QStringLiteral("false")});
+
+        if (!pairedWallpaper.isEmpty()) {
+            QProcess::execute(QStringLiteral("plasma-apply-wallpaperimage"), {pairedWallpaper});
+        }
+
+        QProcess::startDetached(QStringLiteral("qdbus6"), {QStringLiteral("org.kde.KWin"), QStringLiteral("/KWin"), QStringLiteral("reconfigure")});
+    });
 }
 
 void SystemBackend::applyWallpaper(const QString &path)
@@ -2570,7 +2685,7 @@ void SystemBackend::applyWallpaper(const QString &path)
         return;
     }
     m_currentWallpaper = path;
-    runCommand(QStringLiteral("plasma-apply-wallpaperimage"), {path}, 3000);
+    runDetached(QStringLiteral("plasma-apply-wallpaperimage"), {path});
     notifyStatus(QStringLiteral("Desktop wallpaper updated"));
     emit personalizationChanged();
 }
@@ -2595,9 +2710,16 @@ void SystemBackend::setAnimationsEnabled(bool enabled)
         {QStringLiteral("--file"), QStringLiteral("kdeglobals"),
          QStringLiteral("--group"), QStringLiteral("KDE"),
          QStringLiteral("--key"), QStringLiteral("AnimationDurationFactor"),
-         enabled ? QStringLiteral("1") : QStringLiteral("0")}, 1500);
+         enabled ? QStringLiteral("0.75") : QStringLiteral("0")}, 1500);
+    for (const QString &pluginKey : {QStringLiteral("scaleEnabled"), QStringLiteral("magiclampEnabled"), QStringLiteral("slideEnabled")}) {
+        runCommand(QStringLiteral("kwriteconfig6"),
+            {QStringLiteral("--file"), QStringLiteral("kwinrc"),
+             QStringLiteral("--group"), QStringLiteral("Plugins"),
+             QStringLiteral("--key"), pluginKey,
+             enabled ? QStringLiteral("true") : QStringLiteral("false")}, 1000);
+    }
     runDetached(QStringLiteral("qdbus6"), {QStringLiteral("org.kde.KWin"), QStringLiteral("/KWin"), QStringLiteral("reconfigure")});
-    notifyStatus(enabled ? QStringLiteral("Desktop animations enabled") : QStringLiteral("Desktop animations reduced"));
+    notifyStatus(enabled ? QStringLiteral("Fluid desktop animations enabled") : QStringLiteral("Desktop animations reduced"));
     emit personalizationChanged();
 }
 

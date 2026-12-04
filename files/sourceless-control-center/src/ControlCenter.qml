@@ -30,17 +30,70 @@ ApplicationWindow {
         onActivated: if (backend) backend.revertDisplayOrientation()
     }
 
-    // Sourceless Glass Design Tokens (Windows 11 Mica/Acrylic Dark Inspired)
-    readonly property color brandHighlight: "#6054F2"
-    readonly property color brandHighlightHover: "#7368F7"
-    readonly property color bgWindow: "#11131E"
-    readonly property color bgSidebar: "#0B0D15"
-    readonly property color bgCard: Qt.rgba(0.14, 0.16, 0.23, 0.78)
-    readonly property color bgCardHover: Qt.rgba(0.18, 0.20, 0.29, 0.88)
-    readonly property color bgInput: Qt.rgba(0.09, 0.10, 0.15, 0.95)
-    readonly property color borderSubtle: Qt.rgba(1, 1, 1, 0.10)
-    readonly property color textMain: "#E8ECFF"
-    readonly property color textMuted: "#949BC0"
+    // Live Reactive Theme Tokens across all 6 Official SourceLess Themes
+    readonly property string activeThemeId: backend ? backend.currentTheme : "SourcelessGlass"
+    readonly property bool isLightTheme: activeThemeId === "SourcelessLunaria"
+    readonly property color brandHighlight: {
+        if (activeThemeId === "SourcelessLunaria") return "#4F46E5"
+        if (activeThemeId === "SourcelessCrimson") return "#F43F5E"
+        if (activeThemeId === "SourcelessAurora") return "#10B981"
+        if (activeThemeId === "SourcelessSolaris") return "#F59E0B"
+        if (activeThemeId === "SourcelessObsidian") return "#38BDF8"
+        return "#6054F2"
+    }
+    readonly property color brandHighlightHover: {
+        if (activeThemeId === "SourcelessLunaria") return "#0EA5E9"
+        if (activeThemeId === "SourcelessCrimson") return "#FB923C"
+        if (activeThemeId === "SourcelessAurora") return "#22D3EE"
+        if (activeThemeId === "SourcelessSolaris") return "#FACC15"
+        if (activeThemeId === "SourcelessObsidian") return "#7DD3FC"
+        return "#7368F7"
+    }
+    readonly property color accentSecondary: {
+        if (activeThemeId === "SourcelessLunaria") return "#0EA5E9"
+        if (activeThemeId === "SourcelessCrimson") return "#FBBF24"
+        if (activeThemeId === "SourcelessAurora") return "#34D399"
+        if (activeThemeId === "SourcelessSolaris") return "#FDE047"
+        if (activeThemeId === "SourcelessObsidian") return "#7DD3FC"
+        return "#A7FF52"
+    }
+    readonly property color bgWindow: {
+        if (activeThemeId === "SourcelessLunaria") return "#EEF2FA"
+        if (activeThemeId === "SourcelessCrimson") return "#17070E"
+        if (activeThemeId === "SourcelessAurora") return "#051712"
+        if (activeThemeId === "SourcelessSolaris") return "#150F08"
+        if (activeThemeId === "SourcelessObsidian") return "#040507"
+        return "#0D101B"
+    }
+    readonly property color bgSidebar: {
+        if (activeThemeId === "SourcelessLunaria") return "#E3E9F6"
+        if (activeThemeId === "SourcelessCrimson") return "#11040A"
+        if (activeThemeId === "SourcelessAurora") return "#03100C"
+        if (activeThemeId === "SourcelessSolaris") return "#0E0A05"
+        if (activeThemeId === "SourcelessObsidian") return "#020305"
+        return "#090B14"
+    }
+    readonly property color bgPopup: isLightTheme ? Qt.rgba(0.98, 0.99, 1.0, 0.98) : Qt.rgba(0.06, 0.07, 0.12, 0.98)
+    readonly property color bgCard: {
+        if (activeThemeId === "SourcelessLunaria") return Qt.rgba(1.0, 1.0, 1.0, 0.88)
+        if (activeThemeId === "SourcelessCrimson") return Qt.rgba(0.18, 0.06, 0.12, 0.80)
+        if (activeThemeId === "SourcelessAurora") return Qt.rgba(0.04, 0.15, 0.12, 0.80)
+        if (activeThemeId === "SourcelessSolaris") return Qt.rgba(0.14, 0.10, 0.05, 0.80)
+        if (activeThemeId === "SourcelessObsidian") return Qt.rgba(0.05, 0.06, 0.09, 0.96)
+        return Qt.rgba(0.12, 0.15, 0.23, 0.80)
+    }
+    readonly property color bgCardHover: {
+        if (activeThemeId === "SourcelessLunaria") return Qt.rgba(1.0, 1.0, 1.0, 0.98)
+        if (activeThemeId === "SourcelessCrimson") return Qt.rgba(0.24, 0.08, 0.16, 0.90)
+        if (activeThemeId === "SourcelessAurora") return Qt.rgba(0.06, 0.20, 0.16, 0.90)
+        if (activeThemeId === "SourcelessSolaris") return Qt.rgba(0.20, 0.14, 0.08, 0.90)
+        if (activeThemeId === "SourcelessObsidian") return Qt.rgba(0.08, 0.10, 0.14, 0.98)
+        return Qt.rgba(0.16, 0.19, 0.29, 0.90)
+    }
+    readonly property color bgInput: isLightTheme ? Qt.rgba(1.0, 1.0, 1.0, 0.95) : Qt.rgba(0.05, 0.07, 0.11, 0.92)
+    readonly property color borderSubtle: isLightTheme ? Qt.rgba(0.09, 0.12, 0.22, 0.12) : Qt.rgba(1, 1, 1, 0.10)
+    readonly property color textMain: isLightTheme ? "#161C30" : "#E8ECFF"
+    readonly property color textMuted: isLightTheme ? "#5B668A" : "#949BC0"
     readonly property color statusGreen: "#2AC3A2"
     readonly property color statusAmber: "#F5A623"
     readonly property color statusRed: "#F2546D"
@@ -54,7 +107,10 @@ ApplicationWindow {
     property bool searchPopupOpen: false
     property bool searchPopupHovered: false
     property bool addingPrinter: false
-    onCurrentPageChanged: root.refreshPageData(root.currentPage)
+    onCurrentPageChanged: {
+        root.refreshPageData(root.currentPage)
+        pageEnterAnim.restart()
+    }
 
     readonly property var searchCatalog: [
         // Personalization (Page 4)
@@ -366,6 +422,7 @@ ApplicationWindow {
         radius: 10
         border.color: isHighlighted ? root.brandHighlight : root.borderSubtle
         border.width: isHighlighted ? 2 : 1
+        Behavior on color { ColorAnimation { duration: 240; easing.type: Easing.OutCubic } }
         Behavior on border.color { ColorAnimation { duration: 180 } }
 
         ColumnLayout {
@@ -387,22 +444,27 @@ ApplicationWindow {
 
         implicitWidth: Math.max(110, btnLbl.implicitWidth + 28)
         implicitHeight: 34
-        radius: 6
+        radius: 7
         opacity: enabledBtn ? 1.0 : 0.45
+        scale: btnMouse.pressed ? 0.96 : (btnMouse.containsMouse && enabledBtn ? 1.025 : 1.0)
+        Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        Behavior on color { ColorAnimation { duration: 150 } }
         color: {
             if (!enabledBtn) return Qt.rgba(0.2, 0.22, 0.3, 0.5)
             if (danger) return btnMouse.containsMouse ? "#FF647C" : root.statusRed
             if (primary) return btnMouse.containsMouse ? root.brandHighlightHover : root.brandHighlight
-            return btnMouse.containsMouse ? Qt.rgba(0.24, 0.27, 0.38, 0.9) : Qt.rgba(0.19, 0.21, 0.30, 0.85)
+            return btnMouse.containsMouse
+                ? (root.isLightTheme ? Qt.rgba(0.84, 0.88, 0.96, 0.96) : Qt.rgba(0.24, 0.27, 0.38, 0.92))
+                : (root.isLightTheme ? Qt.rgba(0.90, 0.93, 0.98, 0.92) : Qt.rgba(0.19, 0.21, 0.30, 0.85))
         }
-        border.color: (primary || danger) ? "transparent" : root.borderSubtle
+        border.color: (primary || danger) ? "transparent" : (btnMouse.containsMouse ? root.brandHighlight : root.borderSubtle)
         border.width: 1
 
         Label {
             id: btnLbl
             anchors.centerIn: parent
             text: btnRoot.labelText
-            color: "#FFFFFF"
+            color: (btnRoot.primary || btnRoot.danger) ? "#FFFFFF" : root.textMain
             font.pixelSize: 13
             font.bold: btnRoot.primary || btnRoot.danger
         }
@@ -478,6 +540,8 @@ ApplicationWindow {
             implicitWidth: 18
             implicitHeight: 18
             radius: 9
+            scale: sliderControl.pressed ? 1.18 : (sliderControl.hovered ? 1.08 : 1.0)
+            Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutBack } }
             color: sliderControl.pressed ? root.brandHighlightHover : root.brandHighlight
             border.color: "#FFFFFF"
             border.width: 3
@@ -523,7 +587,7 @@ ApplicationWindow {
 
             contentItem: Label {
                 text: itemDlgt.model[comboControl.textRole] !== undefined ? itemDlgt.model[comboControl.textRole] : itemDlgt.modelData
-                color: "#FFFFFF"
+                color: itemDlgt.highlighted ? "#FFFFFF" : root.textMain
                 font.pixelSize: 13
                 font.bold: comboControl.currentIndex === itemDlgt.index
                 verticalAlignment: Text.AlignVCenter
@@ -532,7 +596,7 @@ ApplicationWindow {
 
             background: Rectangle {
                 radius: 6
-                color: itemDlgt.highlighted ? root.brandHighlight : (comboControl.currentIndex === itemDlgt.index ? Qt.rgba(0.38, 0.33, 0.95, 0.30) : "transparent")
+                color: itemDlgt.highlighted ? root.brandHighlight : (comboControl.currentIndex === itemDlgt.index ? Qt.rgba(root.brandHighlight.r, root.brandHighlight.g, root.brandHighlight.b, 0.22) : "transparent")
             }
         }
 
@@ -590,7 +654,7 @@ ApplicationWindow {
             }
 
             background: Rectangle {
-                color: Qt.rgba(0.09, 0.10, 0.15, 0.98)
+                color: root.bgPopup
                 border.color: root.brandHighlight
                 border.width: 1
                 radius: 8
@@ -604,6 +668,7 @@ ApplicationWindow {
         color: root.bgWindow
         radius: root.windowRadius
         clip: true
+        Behavior on color { ColorAnimation { duration: 240; easing.type: Easing.OutCubic } }
 
         RowLayout {
             anchors.fill: parent
@@ -626,6 +691,7 @@ ApplicationWindow {
                     height: parent.height
                     radius: root.windowRadius
                     color: root.bgSidebar
+                    Behavior on color { ColorAnimation { duration: 240; easing.type: Easing.OutCubic } }
                 }
 
                 Rectangle {
@@ -867,25 +933,31 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             height: 40
                             radius: 8
-                            color: isSelected ? Qt.rgba(0.38, 0.33, 0.95, 0.22) : (navMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent")
+                            color: isSelected
+                                ? Qt.rgba(root.brandHighlight.r, root.brandHighlight.g, root.brandHighlight.b, root.isLightTheme ? 0.16 : 0.24)
+                                : (navMouse.containsMouse ? Qt.rgba(root.brandHighlight.r, root.brandHighlight.g, root.brandHighlight.b, 0.08) : "transparent")
+                            Behavior on color { ColorAnimation { duration: 150 } }
 
-                            // Windows 11 Left Accent Bar
+                            // Animated Left Accent Bar
                             Rectangle {
-                                visible: navItem.isSelected
                                 width: 4
-                                height: 18
+                                height: navItem.isSelected ? 20 : 0
+                                opacity: navItem.isSelected ? 1.0 : 0.0
                                 radius: 2
                                 anchors.left: parent.left
                                 anchors.leftMargin: 4
                                 anchors.verticalCenter: parent.verticalCenter
                                 color: root.brandHighlight
+                                Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
+                                Behavior on opacity { NumberAnimation { duration: 150 } }
                             }
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 16
+                                anchors.leftMargin: (navMouse.containsMouse && !navItem.isSelected) ? 20 : 16
                                 anchors.rightMargin: 12
                                 spacing: 12
+                                Behavior on anchors.leftMargin { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                                 CyberIcon {
                                     iconName: navItem.modelData.iconName
@@ -896,7 +968,7 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     text: navItem.modelData.title
-                                    color: navItem.isSelected ? "#FFFFFF" : root.textMain
+                                    color: navItem.isSelected ? (root.isLightTheme ? root.brandHighlight : "#FFFFFF") : root.textMain
                                     font.pixelSize: 14
                                     font.bold: navItem.isSelected
                                 }
@@ -978,7 +1050,7 @@ ApplicationWindow {
                     width: searchBox.width
                     height: dropdownCol.implicitHeight + 12
                     radius: 10
-                    color: Qt.rgba(0.08, 0.09, 0.14, 0.98)
+                    color: root.bgPopup
                     border.color: root.brandHighlight
                     border.width: 1
 
@@ -1037,7 +1109,7 @@ ApplicationWindow {
                                         Label {
                                             Layout.fillWidth: true
                                             text: resRow.modelData.title
-                                            color: "#FFFFFF"
+                                            color: (resRow.isRowActive && !root.isLightTheme) ? "#FFFFFF" : root.textMain
                                             font.pixelSize: 12
                                             font.bold: true
                                             elide: Text.ElideRight
@@ -1179,10 +1251,46 @@ ApplicationWindow {
                     }
                 }
 
-                StackLayout {
+                Item {
+                    id: pageStage
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    currentIndex: root.currentPage
+                    clip: true
+
+                    // Subtle breathing ambient aurora aura reflecting active theme
+                    Rectangle {
+                        width: 440
+                        height: 440
+                        radius: 220
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.rightMargin: -120
+                        anchors.topMargin: -140
+                        color: root.brandHighlight
+                        opacity: 0.10
+                        SequentialAnimation on opacity {
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 0.07; to: 0.15; duration: 3600; easing.type: Easing.InOutSine }
+                            NumberAnimation { from: 0.15; to: 0.07; duration: 3600; easing.type: Easing.InOutSine }
+                        }
+                        SequentialAnimation on scale {
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 0.92; to: 1.08; duration: 4200; easing.type: Easing.InOutSine }
+                            NumberAnimation { from: 1.08; to: 0.92; duration: 4200; easing.type: Easing.InOutSine }
+                        }
+                    }
+
+                    ParallelAnimation {
+                        id: pageEnterAnim
+                        NumberAnimation { target: pageStack; property: "opacity"; from: 0.28; to: 1.0; duration: 190; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: pageSlide; property: "y"; from: 14; to: 0; duration: 220; easing.type: Easing.OutCubic }
+                    }
+
+                    StackLayout {
+                        id: pageStack
+                        anchors.fill: parent
+                        currentIndex: root.currentPage
+                        transform: Translate { id: pageSlide; y: 0 }
 
                     // -------------------------------------------------------------
                     // PAGE 0: HOME (Windows 11 Hero Overview + Quick Settings)
@@ -2753,13 +2861,16 @@ ApplicationWindow {
                                     model: backend ? backend.themes : []
                                     delegate: Rectangle {
                                         required property var modelData
-                                        width: 240
-                                        height: 155
-                                        radius: 10
+                                        width: 232
+                                        height: 158
+                                        radius: 11
                                         color: root.bgInput
                                         border.color: (modelData.active || themeMouse.containsMouse) ? root.brandHighlight : root.borderSubtle
                                         border.width: (modelData.active || themeMouse.containsMouse) ? 2 : 1
                                         clip: true
+                                        scale: themeMouse.pressed ? 0.97 : (themeMouse.containsMouse ? 1.035 : 1.0)
+                                        Behavior on scale { NumberAnimation { duration: 170; easing.type: Easing.OutBack } }
+                                        Behavior on border.color { ColorAnimation { duration: 150 } }
 
                                         ColumnLayout {
                                             anchors.fill: parent
@@ -2836,8 +2947,8 @@ ApplicationWindow {
 
                                             Rectangle {
                                                 Layout.fillWidth: true
-                                                height: 46
-                                                color: Qt.rgba(0.06, 0.07, 0.11, 0.94)
+                                                height: 50
+                                                color: root.isLightTheme ? Qt.rgba(0.95, 0.97, 1.0, 0.95) : Qt.rgba(0.05, 0.06, 0.10, 0.94)
 
                                                 ColumnLayout {
                                                     anchors.fill: parent
@@ -2845,20 +2956,38 @@ ApplicationWindow {
                                                     anchors.rightMargin: 12
                                                     anchors.topMargin: 6
                                                     anchors.bottomMargin: 6
-                                                    spacing: 1
+                                                    spacing: 2
 
-                                                    Label {
+                                                    RowLayout {
                                                         Layout.fillWidth: true
-                                                        text: modelData.name
-                                                        color: root.textMain
-                                                        font.pixelSize: 13
-                                                        font.bold: true
-                                                        elide: Text.ElideRight
+                                                        spacing: 6
+
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: modelData.name
+                                                            color: root.textMain
+                                                            font.pixelSize: 13
+                                                            font.bold: true
+                                                            elide: Text.ElideRight
+                                                        }
+
+                                                        Repeater {
+                                                            model: modelData.swatches ? modelData.swatches : []
+                                                            delegate: Rectangle {
+                                                                required property string modelData
+                                                                width: 9
+                                                                height: 9
+                                                                radius: 5
+                                                                color: modelData
+                                                                border.color: Qt.rgba(1, 1, 1, 0.35)
+                                                                border.width: 1
+                                                            }
+                                                        }
                                                     }
 
                                                     Label {
                                                         Layout.fillWidth: true
-                                                        text: modelData.description
+                                                        text: modelData.tag ? (modelData.tag + " • " + modelData.description) : modelData.description
                                                         color: root.textMuted
                                                         font.pixelSize: 11
                                                         elide: Text.ElideRight
@@ -2903,32 +3032,59 @@ ApplicationWindow {
                                     model: backend ? backend.wallpapers : []
                                     delegate: Rectangle {
                                         required property var modelData
+                                        readonly property bool isWpActive: backend && backend.currentWallpaper === modelData.path
                                         width: 210
                                         height: 145
-                                        radius: 10
+                                        radius: 11
                                         color: root.bgInput
-                                        border.color: wpMouse.containsMouse ? root.brandHighlight : root.borderSubtle
-                                        border.width: wpMouse.containsMouse ? 2 : 1
+                                        border.color: (isWpActive || wpMouse.containsMouse) ? root.brandHighlight : root.borderSubtle
+                                        border.width: (isWpActive || wpMouse.containsMouse) ? 2 : 1
                                         clip: true
+                                        scale: wpMouse.pressed ? 0.97 : (wpMouse.containsMouse ? 1.035 : 1.0)
+                                        Behavior on scale { NumberAnimation { duration: 170; easing.type: Easing.OutBack } }
 
                                         ColumnLayout {
                                             anchors.fill: parent
                                             spacing: 0
 
-                                            Image {
+                                            Item {
                                                 Layout.fillWidth: true
                                                 Layout.fillHeight: true
-                                                source: modelData.previewUrl
-                                                fillMode: Image.PreserveAspectCrop
-                                                asynchronous: true
-                                                sourceSize.width: 320
-                                                sourceSize.height: 180
+
+                                                Image {
+                                                    anchors.fill: parent
+                                                    source: modelData.previewUrl
+                                                    fillMode: Image.PreserveAspectCrop
+                                                    asynchronous: true
+                                                    sourceSize.width: 320
+                                                    sourceSize.height: 180
+                                                }
+
+                                                Rectangle {
+                                                    visible: isWpActive
+                                                    anchors.top: parent.top
+                                                    anchors.right: parent.right
+                                                    anchors.margins: 8
+                                                    width: wpActiveLbl.implicitWidth + 14
+                                                    height: 20
+                                                    radius: 10
+                                                    color: root.statusGreen
+
+                                                    Label {
+                                                        id: wpActiveLbl
+                                                        anchors.centerIn: parent
+                                                        text: "Active"
+                                                        color: "#091014"
+                                                        font.pixelSize: 10
+                                                        font.bold: true
+                                                    }
+                                                }
                                             }
 
                                             Rectangle {
                                                 Layout.fillWidth: true
                                                 height: 32
-                                                color: Qt.rgba(0.06, 0.07, 0.11, 0.92)
+                                                color: root.isLightTheme ? Qt.rgba(0.95, 0.97, 1.0, 0.94) : Qt.rgba(0.06, 0.07, 0.11, 0.92)
 
                                                 Label {
                                                     anchors.centerIn: parent
@@ -4358,6 +4514,7 @@ ApplicationWindow {
 
                         Item { height: 24 }
                     }
+                }
                 }
                 }
             }

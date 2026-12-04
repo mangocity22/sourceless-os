@@ -13,6 +13,7 @@ rule_count=1
 rule_1=none,none,file,$HOME,false
 
 [KDE]
+AnimationDurationFactor=0.75
 LookAndFeelPackage=org.sourceless.desktop
 widgetStyle=kvantum
 [Theme]

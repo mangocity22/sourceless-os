@@ -41,12 +41,8 @@ Item {
     readonly property color highlightedTextColor: Kirigami.Theme.highlightedTextColor
     readonly property bool isTop: plasmoid.location == PlasmaCore.Types.TopEdge & plasmoid.configuration.launcherPosition != 2 & !plasmoid.configuration.floating
 
-    readonly property color glowColor1: plasmoid.configuration.glowColor == 0 ? "#A7FF52" :
-                                        plasmoid.configuration.glowColor == 1 ? "#2AC3A2" :
-                                        "#7368F7"
-    readonly property color glowColor2: plasmoid.configuration.glowColor == 0 ? "#6054F2" :
-                                        plasmoid.configuration.glowColor == 1 ? "#38BDF8" :
-                                        "#F2546D"
+    readonly property color glowColor1: Kirigami.Theme.highlightColor
+    readonly property color glowColor2: Qt.darker(Kirigami.Theme.highlightColor, 1.25)
 
     property bool showAllApps: false
 
@@ -127,7 +123,7 @@ Item {
                     font.pixelSize: 10
                     font.bold: true
                     font.letterSpacing: 1.5
-                    color: "#A7FF52"
+                    color: Kirigami.Theme.highlightColor
                 }
                 Label {
                     text: kuser.fullName && kuser.fullName !== "" ? kuser.fullName : kuser.loginName
@@ -307,6 +303,14 @@ Item {
             Layout.preferredHeight: root.cellSizeHeight * root.rows
             Keys.priority: Keys.AfterItem
             Keys.forwardTo: searchBar.textField
+
+            replaceEnter: Transition {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "x"; from: 16; to: 0; duration: 185; easing.type: Easing.OutCubic }
+            }
+            replaceExit: Transition {
+                NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 130; easing.type: Easing.InCubic }
+            }
         }
 
         Component {

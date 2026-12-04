@@ -10,13 +10,14 @@ Includes Restart and Shut Down controls in a bottom glass HUD footer.
 """
 
 import glob
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 
-from PyQt6.QtCore import QDateTime, QPointF, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QDateTime, QEasingCurve, QPointF, QPropertyAnimation, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QLinearGradient,
@@ -29,6 +30,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -75,23 +77,50 @@ LOGO_PATHS = [
 THEMES = [
     (
         "SourcelessGlass",
-        "Liquid Glass",
-        "Obsidian blur with Violet & Lime accents",
+        "Liquid Obsidian",
+        "Cosmic glass + Violet & Lime",
         ["#0E121F", "#6054F2", "#A7FF52"],
     ),
     (
+        "SourcelessLunaria",
+        "Lunaria Pearl",
+        "Daylight frosted glass (Light)",
+        ["#EEF2FA", "#4F46E5", "#0EA5E9"],
+    ),
+    (
+        "SourcelessCrimson",
+        "Crimson Nebula",
+        "Velvet ruby + Scarlet & Gold",
+        ["#1B0811", "#F43F5E", "#FB923C"],
+    ),
+    (
         "SourcelessAurora",
-        "Cyber Aurora",
-        "Midnight Ocean with Emerald & Cyan",
-        ["#08131D", "#14B8A6", "#38BDF8"],
+        "Emerald Borealis",
+        "Northern mint + Glacier Cyan",
+        ["#051914", "#10B981", "#22D3EE"],
+    ),
+    (
+        "SourcelessSolaris",
+        "Solaris Gold",
+        "Warm bronze + Solar Amber",
+        ["#171109", "#F59E0B", "#FDE047"],
     ),
     (
         "SourcelessObsidian",
-        "Stealth Matte",
-        "Pure OLED carbon finish, zero blur",
-        ["#080A10", "#151926", "#E8ECFF"],
+        "Stealth Carbon",
+        "OLED black finish, zero blur",
+        ["#050609", "#38BDF8", "#7DD3FC"],
     ),
 ]
+
+THEME_CANVAS_PALETTES = {
+    "SourcelessGlass": ("#05070E", "#090C18", QColor(96, 84, 242, 66), QColor(167, 255, 82, 34), QColor(42, 195, 162, 46)),
+    "SourcelessLunaria": ("#141A2E", "#222E50", QColor(79, 70, 229, 95), QColor(14, 165, 233, 82), QColor(165, 180, 252, 65)),
+    "SourcelessCrimson": ("#100308", "#1F0712", QColor(244, 63, 94, 80), QColor(251, 146, 60, 56), QColor(251, 191, 36, 36)),
+    "SourcelessAurora": ("#030D0A", "#061C16", QColor(16, 185, 129, 82), QColor(34, 211, 238, 60), QColor(52, 211, 153, 44)),
+    "SourcelessSolaris": ("#0D0904", "#1A1207", QColor(245, 158, 11, 80), QColor(253, 224, 71, 52), QColor(251, 146, 60, 40)),
+    "SourcelessObsidian": ("#020305", "#05070C", QColor(56, 189, 248, 45), QColor(125, 211, 252, 24), QColor(30, 41, 59, 40)),
+}
 
 
 def discover_wallpapers():
@@ -123,23 +152,44 @@ def discover_wallpapers():
 
 
 class CyberCanvas(QWidget):
-    """Paints deep obsidian space with layered aurora glows and subtle grid lines."""
+    """Animated deep backdrop with drifting aurora halos that live-morph on theme selection."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._phase = 0.0
+        self._palette = THEME_CANVAS_PALETTES["SourcelessGlass"]
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(45)
+
+    def set_palette(self, theme_id):
+        if theme_id in THEME_CANVAS_PALETTES:
+            self._palette = THEME_CANVAS_PALETTES[theme_id]
+            self.update()
+
+    def _tick(self):
+        self._phase += 0.025
+        if self.isVisible():
+            self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = self.width(), self.height()
+        bg0, bg1, orb1, orb2, orb3 = self._palette
 
         bg = QLinearGradient(0, 0, w, h)
-        bg.setColorAt(0.0, QColor("#05070E"))
-        bg.setColorAt(0.55, QColor("#090C18"))
-        bg.setColorAt(1.0, QColor("#04060B"))
+        bg.setColorAt(0.0, QColor(bg0))
+        bg.setColorAt(0.55, QColor(bg1))
+        bg.setColorAt(1.0, QColor(bg0))
         p.fillRect(0, 0, w, h, bg)
 
+        dx = math.sin(self._phase) * 0.03
+        dy = math.cos(self._phase * 0.8) * 0.03
         for cx, cy, r, col in [
-            (w * 0.18, h * 0.24, max(w, h) * 0.55, QColor(96, 84, 242, 62)),
-            (w * 0.84, h * 0.78, max(w, h) * 0.50, QColor(167, 255, 82, 30)),
-            (w * 0.76, h * 0.22, max(w, h) * 0.42, QColor(42, 195, 162, 42)),
+            (w * (0.18 + dx), h * (0.24 + dy), max(w, h) * 0.56, orb1),
+            (w * (0.84 - dx), h * (0.78 - dy), max(w, h) * 0.52, orb2),
+            (w * (0.76 + dy), h * (0.22 - dx), max(w, h) * 0.44, orb3),
         ]:
             rg = QRadialGradient(QPointF(cx, cy), r)
             rg.setColorAt(0.0, col)
@@ -264,6 +314,7 @@ class SourcelessOOBEWindow(QMainWindow):
 
     def _build_ui(self):
         root = CyberCanvas()
+        self._canvas = root
         self.setCentralWidget(root)
 
         outer = QVBoxLayout(root)
@@ -438,7 +489,7 @@ class SourcelessOOBEWindow(QMainWindow):
         grid.setSpacing(12)
         features = [
             ("Immutable Signed Core", "Read-only OSTree system image verified via Cosign cryptographic keys.", "#6054F2"),
-            ("Liquid Glass Desktop", "Hardware-accelerated translucent panels, custom icons, and 3 curated themes.", "#2AC3A2"),
+            ("Liquid Glass Desktop", "Hardware-accelerated translucent panels, custom icons, and 6 curated themes.", "#2AC3A2"),
             ("Real-Time YARA Shield", "Live malware & infostealer scanning on downloads and locked privilege gates.", "#A7FF52"),
             ("Ubuntu 24.04 CLI Sandbox", "Install packages freely inside an isolated container mapped only to ~/Sandbox.", "#38BDF8"),
         ]
@@ -493,13 +544,13 @@ class SourcelessOOBEWindow(QMainWindow):
         desc.setWordWrap(True)
         lay.addWidget(desc)
 
-        # Theme Cards
+        # Theme Cards (3x2 grid covering all 6 SourceLess visual suites)
         t_lbl = QLabel("System Theme")
         t_lbl.setObjectName("fieldLabel")
         lay.addWidget(t_lbl)
 
-        theme_row = QHBoxLayout()
-        theme_row.setSpacing(12)
+        theme_grid = QGridLayout()
+        theme_grid.setSpacing(10)
         self._theme_group = QButtonGroup(self)
         self._theme_group.setExclusive(True)
 
@@ -509,17 +560,17 @@ class SourcelessOOBEWindow(QMainWindow):
             btn.setCheckable(True)
             btn.setChecked(tid == self._selected_theme)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setMinimumHeight(108)
+            btn.setMinimumHeight(82)
             btn_lay = QVBoxLayout(btn)
-            btn_lay.setContentsMargins(14, 12, 14, 12)
-            btn_lay.setSpacing(6)
+            btn_lay.setContentsMargins(12, 9, 12, 9)
+            btn_lay.setSpacing(4)
 
             sw_row = QHBoxLayout()
-            sw_row.setSpacing(6)
+            sw_row.setSpacing(5)
             for col in swatches:
                 sw = QFrame()
-                sw.setFixedSize(16, 16)
-                sw.setStyleSheet(f"background-color: {col}; border-radius: 8px; border: 1px solid rgba(255,255,255,0.22);")
+                sw.setFixedSize(14, 14)
+                sw.setStyleSheet(f"background-color: {col}; border-radius: 7px; border: 1px solid rgba(255,255,255,0.28);")
                 sw_row.addWidget(sw)
             sw_row.addStretch(1)
             btn_lay.addLayout(sw_row)
@@ -534,8 +585,8 @@ class SourcelessOOBEWindow(QMainWindow):
 
             self._theme_group.addButton(btn, idx)
             btn.clicked.connect(lambda _chk, theme_id=tid: self._select_theme(theme_id))
-            theme_row.addWidget(btn)
-        lay.addLayout(theme_row)
+            theme_grid.addWidget(btn, idx // 3, idx % 3)
+        lay.addLayout(theme_grid)
 
         # Wallpaper Strip
         if self._wallpapers:
@@ -738,6 +789,17 @@ class SourcelessOOBEWindow(QMainWindow):
 
     def _set_step(self, idx):
         self.stack.setCurrentIndex(idx)
+        cur_w = self.stack.currentWidget()
+        if cur_w is not None:
+            eff = QGraphicsOpacityEffect(cur_w)
+            cur_w.setGraphicsEffect(eff)
+            anim = QPropertyAnimation(eff, b"opacity", cur_w)
+            anim.setDuration(200)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.finished.connect(lambda: cur_w.setGraphicsEffect(None))
+            anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
         for i, pill in enumerate(self._step_pills):
             pill.setProperty("state", "active" if i == idx else ("done" if i < idx else "pending"))
             pill.style().unpolish(pill)
@@ -747,6 +809,8 @@ class SourcelessOOBEWindow(QMainWindow):
 
     def _select_theme(self, theme_id):
         self._selected_theme = theme_id
+        if hasattr(self, "_canvas"):
+            self._canvas.set_palette(theme_id)
 
     def _select_wallpaper(self, wallpaper_path):
         self._selected_wallpaper = wallpaper_path

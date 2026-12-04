@@ -8,11 +8,11 @@ fi
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sourceless"
 MARKER="$STATE_DIR/first-login.done"
-DESIGN_V2_MARKER="$STATE_DIR/design-v2.done"
+DESIGN_V3_MARKER="$STATE_DIR/design-v3.done"
 
 mkdir -p "$STATE_DIR"
 
-if [[ -f "$MARKER" && -f "$DESIGN_V2_MARKER" ]]; then
+if [[ -f "$MARKER" && -f "$DESIGN_V3_MARKER" ]]; then
     exit 0
 fi
 
@@ -74,8 +74,8 @@ for (var i = 0; i < ps.length; i++) {
     touch "$MARKER"
 fi
 
-# One-time migration for Obsidian & Cyber Glass v2 (applies cleanly to both fresh and upgraded VMs)
-if [[ ! -f "$DESIGN_V2_MARKER" ]]; then
+# One-time migration for Fluid Glass v3 (applies cleanly to both fresh and upgraded VMs)
+if [[ ! -f "$DESIGN_V3_MARKER" ]]; then
     mkdir -p "$HOME/.config" "$HOME/Sandbox"
     printf '[Desktop Entry]\nIcon=folder-sandbox\n' > "$HOME/Sandbox/.directory"
 
@@ -92,8 +92,17 @@ EOF
     fi
 
     if command -v kwriteconfig6 >/dev/null 2>&1; then
-        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-blur --key BlurStrength "10" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kdeglobals" --group KDE --key AnimationDurationFactor "0.75" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-blur --key BlurStrength "11" 2>/dev/null || true
         kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-blur --key NoiseStrength "1" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-magiclamp --key AnimationDuration "230" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-scale --key Duration "180" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-scale --key InScale "0.90" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Effect-scale --key OutScale "0.92" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Plugins --key magiclampEnabled "true" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Plugins --key scaleEnabled "true" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Plugins --key slideEnabled "true" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kwinrc" --group Plugins --key fadingpopupsEnabled "true" 2>/dev/null || true
         kwriteconfig6 --file "$HOME/.config/kwinrc" --group org.kde.kdecoration2 --key ButtonsOnLeft "" 2>/dev/null || true
         kwriteconfig6 --file "$HOME/.config/kwinrc" --group org.kde.kdecoration2 --key ButtonsOnRight "IAX" 2>/dev/null || true
         kwriteconfig6 --file "$HOME/.config/kcminputrc" --group Mouse --key cursorTheme "breeze_cursors" 2>/dev/null || true
@@ -103,7 +112,7 @@ EOF
         "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
     fi
 
-    touch "$DESIGN_V2_MARKER"
+    touch "$DESIGN_V3_MARKER"
 
     if [ -x /usr/bin/sourceless-welcome ]; then
         /usr/bin/sourceless-welcome --autostart >/dev/null 2>&1 &

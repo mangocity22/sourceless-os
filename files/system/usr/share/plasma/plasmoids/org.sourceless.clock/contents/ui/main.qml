@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.workspace.calendar as PlasmaCalendar
@@ -10,26 +11,29 @@ PlasmoidItem {
     // Use native Plasma 6 NoBackground hint without mutating containment properties
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
 
-    // Compact taskbar representation (time and date stacked inside sleek hover pill)
+    // Compact taskbar representation (theme-adaptive time and date inside hover spring pill)
     compactRepresentation: Item {
         id: compactRoot
         Layout.minimumWidth: timeColumn.implicitWidth + 24
         Layout.preferredWidth: timeColumn.implicitWidth + 24
         Layout.fillHeight: true
 
+        scale: clockMouse.pressed ? 0.95 : (clockMouse.containsMouse ? 1.04 : 1.0)
+        Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
         Rectangle {
             anchors.fill: parent
             anchors.topMargin: 4
             anchors.bottomMargin: 4
             radius: 10
-            color: clockMouse.containsMouse || root.expanded
-                ? Qt.rgba(0.451, 0.408, 0.969, 0.22)
+            color: (clockMouse.containsMouse || root.expanded)
+                ? Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.22)
                 : "transparent"
-            border.width: clockMouse.containsMouse || root.expanded ? 1 : 0
-            border.color: Qt.rgba(0.655, 1.0, 0.322, 0.35)
+            border.width: (clockMouse.containsMouse || root.expanded) ? 1 : 0
+            border.color: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.55)
 
             Behavior on color {
-                ColorAnimation { duration: 120 }
+                ColorAnimation { duration: 130 }
             }
         }
 
@@ -54,7 +58,7 @@ PlasmoidItem {
             Text {
                 id: timeLabel
                 text: Qt.formatTime(new Date(), "hh:mm")
-                color: "#E8ECFF"
+                color: Kirigami.Theme.textColor
                 font.pixelSize: 14
                 font.bold: true
                 Layout.alignment: Qt.AlignHCenter
@@ -63,7 +67,7 @@ PlasmoidItem {
             Text {
                 id: dateLabel
                 text: Qt.formatDate(new Date(), "dd.MM.yyyy")
-                color: "#A8B2D8"
+                color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.72)
                 font.pixelSize: 11
                 Layout.alignment: Qt.AlignHCenter
             }
@@ -78,7 +82,7 @@ PlasmoidItem {
         }
     }
 
-    // Popup calendar representation with crisp header
+    // Popup calendar representation with crisp theme-adaptive header
     fullRepresentation: Item {
         Layout.preferredWidth: 348
         Layout.preferredHeight: 392
@@ -94,15 +98,15 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 height: 36
                 radius: 8
-                color: Qt.rgba(0.376, 0.329, 0.949, 0.16)
+                color: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.16)
                 border.width: 1
-                border.color: Qt.rgba(0.655, 1.0, 0.322, 0.25)
+                border.color: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.38)
 
                 Text {
                     id: fullDateLabel
                     anchors.centerIn: parent
                     text: Qt.formatDate(new Date(), "dddd, dd MMMM yyyy")
-                    color: "#E8ECFF"
+                    color: Kirigami.Theme.textColor
                     font.pixelSize: 13
                     font.bold: true
                 }

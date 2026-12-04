@@ -35,6 +35,37 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # Clean orphaned temp blobs and ensure sufficient rootless/root storage before BlueBuild runs
+      - name: Prepare Runner Disk Space
+        run: |
+          echo "Runner disk usage before cleanup:"
+          df -h / /var/tmp
+          sudo rm -rf /var/tmp/container_images_storage* /var/tmp/buildah* /tmp/container_images_storage* /tmp/buildah* 2>/dev/null || true
+          podman container prune --force 2>/dev/null || true
+          podman image prune --force 2>/dev/null || true
+          sudo podman container prune --force 2>/dev/null || true
+          sudo podman image prune --force 2>/dev/null || true
+          DISK_PCT=$(df --output=pcent / | tail -1 | tr -dc '0-9')
+          AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          VARTMP_AVAIL_GB=$(df -BG --output=avail /var/tmp | tail -1 | tr -dc '0-9')
+          echo "Usage: ${DISK_PCT}% | Free /: ${AVAIL_GB}G | Free /var/tmp: ${VARTMP_AVAIL_GB}G"
+          if [ "${DISK_PCT:-0}" -gt 65 ] || [ "${AVAIL_GB:-0}" -lt 20 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 20 ]; then
+            echo "Insufficient free disk space; pruning rootless and root container storage..."
+            podman system prune --all --force 2>/dev/null || true
+            buildah rmi --all --force 2>/dev/null || true
+            sudo podman system prune --all --force 2>/dev/null || true
+            sudo buildah rmi --all --force 2>/dev/null || true
+            sudo docker system prune --all --force --volumes 2>/dev/null || true
+            AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+            if [ "${AVAIL_GB:-0}" -lt 15 ]; then
+              echo "Free space still below 15G (${AVAIL_GB}G); pruning Podman volumes..."
+              podman system prune --all --volumes --force 2>/dev/null || true
+              sudo podman system prune --all --volumes --force 2>/dev/null || true
+            fi
+          fi
+          echo "Runner disk usage after cleanup:"
+          df -h / /var/tmp
+
       # Build, sign with Cosign, and push the OCI image via local BlueBuild CLI on self-hosted runner
       - name: Build Custom Image
         env:
@@ -81,16 +112,25 @@ jobs:
             skopeo copy --authfile "$AUTH_FILE" --all "$SRC_IMG" "$STABLE_IMG"
           fi
 
-      # Guard persistent self-hosted runner disk space without discarding build cache prematurely
+      # Guard persistent self-hosted runner disk space across rootless and root container storage
       - name: Guard Runner Disk Space
         if: always()
         run: |
           sudo rm -f "/run/containers/$(id -u)/auth.json" 2>/dev/null || true
+          sudo rm -rf /var/tmp/container_images_storage* /var/tmp/buildah* /tmp/container_images_storage* /tmp/buildah* 2>/dev/null || true
+          podman container prune --force 2>/dev/null || true
+          podman image prune --force 2>/dev/null || true
+          sudo podman container prune --force 2>/dev/null || true
+          sudo podman image prune --force 2>/dev/null || true
           DISK_PCT=$(df --output=pcent / | tail -1 | tr -dc '0-9')
-          echo "Root filesystem usage: ${DISK_PCT}%"
-          if [ "${DISK_PCT:-0}" -gt 75 ]; then
-            echo "Disk usage above 75%; pruning unused Podman/Buildah storage..."
+          AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          VARTMP_AVAIL_GB=$(df -BG --output=avail /var/tmp | tail -1 | tr -dc '0-9')
+          echo "Root filesystem usage: ${DISK_PCT}% | Free /: ${AVAIL_GB}G | Free /var/tmp: ${VARTMP_AVAIL_GB}G"
+          if [ "${DISK_PCT:-0}" -gt 70 ] || [ "${AVAIL_GB:-0}" -lt 18 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 18 ]; then
+            echo "Disk space threshold exceeded; pruning rootless and root Podman/Buildah storage..."
+            podman system prune --all --force 2>/dev/null || true
+            buildah rmi --all --force 2>/dev/null || true
             sudo podman system prune --all --force 2>/dev/null || true
-            sudo buildah rmi --prune 2>/dev/null || true
-            df -h /
+            sudo buildah rmi --all --force 2>/dev/null || true
+            df -h / /var/tmp
           fi

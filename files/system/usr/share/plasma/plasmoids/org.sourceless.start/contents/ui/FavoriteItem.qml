@@ -98,11 +98,14 @@ Item {
 
  Kirigami.Icon {
     id: appicon
-    y: (2 * highlightItemSvg.margins.top) 
+    y: (2 * highlightItemSvg.margins.top) + (ma.containsMouse && !ma.pressed ? -3 : 0)
     anchors.horizontalCenter: parent.horizontalCenter
     width: root.iconSize
     height: width
     source: model.decoration
+    scale: ma.pressed ? 0.92 : (ma.containsMouse ? 1.12 : 1.0)
+    Behavior on scale { NumberAnimation { duration: 165; easing.type: Easing.OutBack } }
+    Behavior on y { NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
   }
 
   PlasmaComponents.Label {
