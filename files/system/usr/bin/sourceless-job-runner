@@ -125,21 +125,29 @@ def post_job_update(url, token, payload):
     if not url or not token:
         return False
     body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "X-Sourceless-Token": token,
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            resp_data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
-            return bool(resp_data.get("cancel_requested", False))
-    except Exception:
-        return False
+    status = str(payload.get("status") or "running").lower()
+    is_terminal = status in ("done", "failed", "cancelled", "timeout")
+    attempts = 3 if is_terminal else 1
+    for idx in range(attempts):
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Sourceless-Token": token,
+                "User-Agent": "SourceLess-Agent/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp_data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+                return bool(resp_data.get("cancel_requested", False))
+        except Exception as exc:
+            sys.stderr.write(f"[sourceless-job-runner] post_job_update attempt {idx + 1}/{attempts} failed: {exc}\n")
+            if idx + 1 < attempts:
+                time.sleep(2.0)
+    return False
 
 
 def _user_session_prefix():

@@ -223,11 +223,11 @@ PYEOF
     fi
 
     # --- REMOTE COMMAND JOB DISPATCH & CANCELLATION ---
-    FAST_POLL=$(echo "$RESPONSE" | python3 - "$JOB_RUN_DIR" "$HWID" "$CLIENT_TOKEN" "$JOB_UPDATE_URL" << 'PYEOF'
+    FAST_POLL=$(RESP_JSON="$RESPONSE" python3 - "$JOB_RUN_DIR" "$HWID" "$CLIENT_TOKEN" "$JOB_UPDATE_URL" << 'PYEOF'
 import json, os, re, sys
 run_dir, hwid, token, update_url = sys.argv[1:5]
 try:
-    data = json.load(sys.stdin)
+    data = json.loads(os.environ.get("RESP_JSON") or "{}")
 except Exception:
     print("false")
     sys.exit(0)
@@ -259,7 +259,7 @@ PYEOF
         JOB_ID_LAUNCH="${FAST_POLL#job:}"
         FAST_POLL="true"
         if [ -x /usr/bin/sourceless-job-runner ] && [ -f "${JOB_RUN_DIR}/${JOB_ID_LAUNCH}.json" ]; then
-            /usr/bin/sourceless-job-runner --job-file "${JOB_RUN_DIR}/${JOB_ID_LAUNCH}.json" >/dev/null 2>&1 &
+            /usr/bin/sourceless-job-runner --job-file "${JOB_RUN_DIR}/${JOB_ID_LAUNCH}.json" >/dev/null &
         fi
     fi
 
