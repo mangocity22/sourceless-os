@@ -17,8 +17,12 @@ VERIFY_FILE="${STATE_DIR}/pending_verify.json"
 STAGING_DIR="${CACHE_DIR}/staged-rootfs"
 STAGING_TMP="${CACHE_DIR}/staged-rootfs.tmp"
 LOCK_FILE="/run/sourceless-os-updater.lock"
+PID_FILE="/run/sourceless-os-updater.pid"
 LOCAL_CACHE_TAG="localhost/sourceless-os-installed:current"
 MIN_CACHE_FREE_KB=$((8 * 1024 * 1024))
+CURRENT_STATE_STATUS=""
+UPDATER_PID="$$"
+export UPDATER_PID
 
 UPDATE_REPO="updates.srcdev.site/sourceless/sourceless-os"
 UPDATE_CHANNEL="stable"
@@ -61,10 +65,15 @@ write_state() {
     local available_ver="${5:-}"
     local pending_restart="false"
     [ -f "$PENDING_FILE" ] && [ -d "$STAGING_DIR" ] && pending_restart="true"
+    CURRENT_STATE_STATUS="$status"
     mkdir -p "$STATE_DIR"
     python3 - "$STATE_JSON" "$status" "$headline" "$detail" "$progress" "$UPDATE_CHANNEL" "$(get_version)" "$available_ver" "$pending_restart" << 'PYEOF'
-import datetime, json, os, sys
+import datetime, json, os, sys, time
 path, status, headline, detail, progress, channel, current_ver, avail_ver, pending = sys.argv[1:10]
+try:
+    pid_val = int(os.environ.get("UPDATER_PID", "0") or 0)
+except ValueError:
+    pid_val = 0
 data = {
     "status": status,
     "headline": headline,
@@ -74,6 +83,8 @@ data = {
     "current_version": current_ver,
     "available_version": avail_ver,
     "pending_restart": pending == "true",
+    "pid": pid_val,
+    "updated_ts": int(time.time()),
     "last_checked": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
 }
 tmp = path + ".tmp"
@@ -82,6 +93,95 @@ with open(tmp, "w", encoding="utf-8") as fh:
 os.replace(tmp, path)
 os.chmod(path, 0o644)
 PYEOF
+}
+
+cleanup_updater_run() {
+    rm -f "$PID_FILE" 2>/dev/null || true
+    if [ "$CURRENT_STATE_STATUS" = "checking" ] || [ "$CURRENT_STATE_STATUS" = "downloading" ]; then
+        UPDATER_PID=0 write_state "error" "Update interrupted" \
+            "The background update process was interrupted. Select 'Check for updates' to retry." 0 ""
+    fi
+}
+
+pull_image_with_progress() {
+    local pinned_ref="$1"
+    local remote_digest="$2"
+    local total_layers="${3:-0}"
+
+    if podman image exists "$pinned_ref" >/dev/null 2>&1; then
+        write_state "downloading" "Downloading SourceLess OS update..." \
+            "Verified update ${remote_digest:0:19} already cached locally..." 68 "$remote_digest"
+        return 0
+    fi
+
+    python3 - "$pinned_ref" "$remote_digest" "$total_layers" "$STATE_JSON" "$UPDATE_CHANNEL" "$(get_version)" << 'PYEOF'
+import datetime, json, os, re, subprocess, sys, time
+
+pinned_ref, remote_digest, total_str, state_path, channel, current_ver = sys.argv[1:7]
+try:
+    total_layers = max(1, int(total_str or 0))
+except ValueError:
+    total_layers = 1
+try:
+    pid_val = int(os.environ.get("UPDATER_PID", "0") or 0)
+except ValueError:
+    pid_val = 0
+
+def emit_state(progress, detail):
+    data = {
+        "status": "downloading",
+        "headline": "Downloading SourceLess OS update...",
+        "detail": detail,
+        "progress": int(progress),
+        "channel": channel,
+        "current_version": current_ver,
+        "available_version": remote_digest,
+        "pending_restart": False,
+        "pid": pid_val,
+        "updated_ts": int(time.time()),
+        "last_checked": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+    }
+    tmp = state_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    os.replace(tmp, state_path)
+    os.chmod(state_path, 0o644)
+
+def run_pull(extra_args):
+    cmd = ["timeout", "2400", "podman", "pull"] + extra_args + [pinned_ref]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    seen_blobs = set()
+    last_emit = 0.0
+    wrote_manifest = False
+    for raw_line in proc.stdout:
+        line = raw_line.strip()
+        m = re.search(r"Copying blob (?:sha256:)?([a-f0-9]{8,})", line)
+        changed = False
+        if m and m.group(1) not in seen_blobs:
+            seen_blobs.add(m.group(1))
+            changed = True
+        elif "Writing manifest" in line:
+            wrote_manifest = True
+            changed = True
+        now = time.time()
+        if changed and (now - last_emit >= 1.8 or wrote_manifest):
+            if wrote_manifest:
+                pct = 68
+                msg = f"Finalizing image manifest for {remote_digest[:19]}..."
+            else:
+                count = min(len(seen_blobs), total_layers)
+                pct = 30 + int((count * 36) / max(1, total_layers))
+                msg = f"Downloading layer {len(seen_blobs)}/{total_layers} for {remote_digest[:19]}..."
+            emit_state(pct, msg)
+            last_emit = now
+    return proc.wait()
+
+rc = run_pull([])
+if rc != 0:
+    rc = run_pull(["--authfile=/dev/null"])
+sys.exit(0 if rc == 0 else 1)
+PYEOF
+    return $?
 }
 
 notify_desktop_users() {
@@ -181,6 +281,11 @@ cmd_check_and_stage() {
         log_msg "Another update check/download is already in progress."
         exit 0
     }
+    UPDATER_PID="$$"
+    export UPDATER_PID
+    printf '%s\n' "$UPDATER_PID" > "$PID_FILE"
+    chmod 644 "$PID_FILE" 2>/dev/null || true
+    trap cleanup_updater_run EXIT INT TERM HUP
 
     local current_ver
     current_ver="$(get_version)"
@@ -241,9 +346,10 @@ cmd_check_and_stage() {
         exit 0
     fi
 
-    local remote_digest remote_created
+    local remote_digest remote_created total_layers
     remote_digest="$(printf '%s' "$inspect_json" | jq -r '.Digest // empty')"
     remote_created="$(printf '%s' "$inspect_json" | jq -r '.Created // empty')"
+    total_layers="$(printf '%s' "$inspect_json" | jq -r '(.Layers | length) // 0' 2>/dev/null || echo 0)"
 
     if [ -z "$remote_digest" ]; then
         log_msg "Remote manifest returned an empty digest."
@@ -296,11 +402,11 @@ cmd_check_and_stage() {
 
     local pinned_ref="${UPDATE_REPO}@${remote_digest}"
     log_msg "Downloading & verifying ${remote_digest:0:19} from ${UPDATE_CHANNEL}..."
-    write_state "downloading" "Downloading SourceLess OS update..." \
-        "Verifying Cosign signature and pulling ${remote_digest:0:19} in the background..." 25 "$remote_digest"
+    write_state "downloading" "Verifying SourceLess OS update..." \
+        "Verifying Cosign signature for ${remote_digest:0:19}..." 20 "$remote_digest"
 
     if command -v cosign >/dev/null 2>&1 && [ -f "$COSIGN_PUB" ]; then
-        if ! cosign verify --key "$COSIGN_PUB" "$pinned_ref" >/dev/null 2>&1; then
+        if ! timeout 90 cosign verify --key "$COSIGN_PUB" "$pinned_ref" >/dev/null 2>&1; then
             log_msg "ERROR: Cosign signature verification failed for ${remote_digest:0:19}."
             write_state "error" "Update signature verification failed" \
                 "Rejected ${remote_digest:0:19} because its Cosign signature could not be verified." 0 ""
@@ -308,11 +414,15 @@ cmd_check_and_stage() {
         fi
     fi
 
+    write_state "downloading" "Downloading SourceLess OS update..." \
+        "Signature verified. Downloading ${total_layers} layers for ${remote_digest:0:19}..." 30 "$remote_digest"
+
     rm -rf "$STAGING_TMP"
     local staged_ok=0
     local staged_is_link=0
 
-    if command -v podman >/dev/null 2>&1 && { podman image exists "$pinned_ref" >/dev/null 2>&1 || podman pull --quiet "$pinned_ref" >/dev/null 2>&1 || podman pull --authfile=/dev/null --quiet "$pinned_ref" >/dev/null 2>&1; }; then
+    if command -v podman >/dev/null 2>&1 && pull_image_with_progress "$pinned_ref" "$remote_digest" "$total_layers"; then
+        CURRENT_STATE_STATUS="downloading"
         log_msg "Mounting staged update rootfs via podman..."
         write_state "downloading" "Staging SourceLess OS update..." \
             "Preparing verified system rootfs for next restart or shut down..." 70 "$remote_digest"
@@ -550,6 +660,15 @@ EOF
 cmd_status() {
     load_config
     if [ -f "$STATE_JSON" ]; then
+        local cur_st cur_pid
+        cur_st="$(jq -r '.status // ""' "$STATE_JSON" 2>/dev/null || true)"
+        if [ "$cur_st" = "checking" ] || [ "$cur_st" = "downloading" ]; then
+            cur_pid="$(tr -d '\r\n' < "$PID_FILE" 2>/dev/null || jq -r '.pid // 0' "$STATE_JSON" 2>/dev/null || echo 0)"
+            if [ -z "$cur_pid" ] || [ "$cur_pid" -le 0 ] 2>/dev/null || [ ! -d "/proc/${cur_pid}" ]; then
+                UPDATER_PID=0 write_state "error" "Previous update check was interrupted" \
+                    "Select 'Check for updates' to retry." 0 ""
+            fi
+        fi
         cat "$STATE_JSON"
     else
         write_state "up_to_date" "You're up to date" \

@@ -2712,6 +2712,28 @@ void SystemBackend::refreshSystemUpdate()
             m_updateProgress = qBound(0, obj.value(QStringLiteral("progress")).toInt(0), 100);
             m_updatePendingRestart = obj.value(QStringLiteral("pending_restart")).toBool(false);
             m_updateBusy = (m_updateStatus == QStringLiteral("checking") || m_updateStatus == QStringLiteral("downloading"));
+
+            if (m_updateBusy) {
+                qint64 livePid = 0;
+                QFile pidFile(QStringLiteral("/run/sourceless-os-updater.pid"));
+                if (pidFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                    livePid = QString::fromUtf8(pidFile.readAll()).trimmed().toLongLong();
+                }
+                if (livePid <= 0) {
+                    livePid = obj.value(QStringLiteral("pid")).toInteger(0);
+                }
+                const bool pidAlive = (livePid > 0 && QFileInfo::exists(QStringLiteral("/proc/%1").arg(livePid)));
+                const qint64 nowEpoch = QDateTime::currentSecsSinceEpoch();
+                const qint64 stateEpoch = obj.value(QStringLiteral("updated_ts")).toInteger(
+                    QFileInfo(stateFile).lastModified().toSecsSinceEpoch());
+                if (!pidAlive && stateEpoch > 0 && (nowEpoch - stateEpoch) > 15) {
+                    m_updateStatus = QStringLiteral("error");
+                    m_updateHeadline = QStringLiteral("Previous update check was interrupted");
+                    m_updateDetail = QStringLiteral("Select 'Check for updates' to retry.");
+                    m_updateProgress = 0;
+                    m_updateBusy = false;
+                }
+            }
         }
     } else {
         m_updateStatus = QStringLiteral("up_to_date");
