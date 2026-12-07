@@ -2693,9 +2693,14 @@ void SystemBackend::applyTheme(const QString &themeId)
     notifyStatus(QStringLiteral("System theme applied: %1").arg(displayName));
     emit personalizationChanged();
 
-    // Delegate Plasma Shell, Dolphin, Kvantum, Aurorae, Icon, and GTK reload to detached helper
+    // Delegate Plasma Shell, Dolphin, Kvantum, Aurorae, Icon, and GTK reload to detached transient unit
     if (QFileInfo::exists(QStringLiteral("/usr/bin/sourceless-apply-theme"))) {
-        QProcess::startDetached(QStringLiteral("/usr/bin/sourceless-apply-theme"), {themeId, pairedWallpaper});
+        if (QStandardPaths::findExecutable(QStringLiteral("systemd-run")).isEmpty() ||
+            !QProcess::startDetached(QStringLiteral("systemd-run"),
+                {QStringLiteral("--user"), QStringLiteral("--no-block"), QStringLiteral("--collect"),
+                 QStringLiteral("/usr/bin/sourceless-apply-theme"), themeId, pairedWallpaper})) {
+            QProcess::startDetached(QStringLiteral("/usr/bin/sourceless-apply-theme"), {themeId, pairedWallpaper});
+        }
         return;
     }
 

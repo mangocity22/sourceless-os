@@ -121,7 +121,7 @@ apply_one_theme() {
         for grp in 0 1 2 3 4 5; do
             dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged "int32:${grp}" >/dev/null 2>&1 || true
         done
-        for ctype in 0 2 4; do
+        for ctype in 0 4; do
             dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange "int32:${ctype}" int32:0 >/dev/null 2>&1 || true
         done
     fi

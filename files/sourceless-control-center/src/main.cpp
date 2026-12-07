@@ -1,10 +1,12 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickStyle>
 #include <QQuickWindow>
 #include <QIcon>
 #include <QUrl>
 #include <KLocalizedContext>
+#include <csignal>
 
 #include "SystemBackend.h"
 
@@ -55,6 +57,13 @@ static QString resolveInitialPage(const QStringList &args)
 
 int main(int argc, char *argv[])
 {
+    std::signal(SIGHUP, SIG_IGN);
+    std::signal(SIGPIPE, SIG_IGN);
+
+    // Use pure QML Basic controls style so live Kvantum/widgetStyle reloads cannot crash QGuiApplication
+    qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+
     QQuickWindow::setDefaultAlphaBuffer(true);
     QGuiApplication app(argc, argv);
 

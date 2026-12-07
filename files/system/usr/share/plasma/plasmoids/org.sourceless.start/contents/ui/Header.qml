@@ -109,7 +109,7 @@ Item {
           color: main.textColor
       }
       onClicked: {
-        executable.exec("/usr/bin/sourceless-welcome")
+        executable.exec("systemd-run --user --no-block --collect /usr/bin/sourceless-welcome >/dev/null 2>&1 || setsid -f /usr/bin/sourceless-welcome >/dev/null 2>&1 </dev/null")
         root.toggle()
       }
     }
@@ -133,7 +133,7 @@ Item {
           color: main.textColor
       }
       onClicked: {
-        executable.exec("/usr/bin/sourceless-control-center")
+        executable.exec("systemd-run --user --no-block --collect /usr/bin/sourceless-control-center >/dev/null 2>&1 || setsid -f /usr/bin/sourceless-control-center >/dev/null 2>&1 </dev/null")
         root.toggle()
       }
     }
