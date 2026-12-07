@@ -25,6 +25,55 @@
 #include <ctime>
 #include <unistd.h>
 
+static QString detectSavedTheme(const QString &homePath)
+{
+    auto isValidSourcelessTheme = [](const QString &id) {
+        return !id.isEmpty() &&
+               (QFileInfo::exists(QStringLiteral("/usr/share/plasma/desktoptheme/") + id + QStringLiteral("/metadata.json")) ||
+                QFileInfo::exists(QStringLiteral("/usr/share/plasma/look-and-feel/") + id + QStringLiteral("/metadata.json")));
+    };
+
+    QFile themeConf(homePath + QStringLiteral("/.config/sourceless/theme.conf"));
+    if (themeConf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QStringList lines = QString::fromUtf8(themeConf.readAll()).split(QLatin1Char('\n'));
+        for (const QString &rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            if (line.startsWith(QStringLiteral("theme="))) {
+                const QString val = line.mid(6).trimmed();
+                if (isValidSourcelessTheme(val)) {
+                    return val;
+                }
+            }
+        }
+    }
+
+    QSettings plasmarc(homePath + QStringLiteral("/.config/plasmarc"), QSettings::IniFormat);
+    plasmarc.beginGroup(QStringLiteral("Theme"));
+    QString candidate = plasmarc.value(QStringLiteral("name")).toString().trimmed();
+    plasmarc.endGroup();
+    if (isValidSourcelessTheme(candidate)) {
+        return candidate;
+    }
+
+    QSettings kdeglobals(homePath + QStringLiteral("/.config/kdeglobals"), QSettings::IniFormat);
+    kdeglobals.beginGroup(QStringLiteral("General"));
+    candidate = kdeglobals.value(QStringLiteral("ColorScheme")).toString().trimmed();
+    kdeglobals.endGroup();
+    if (isValidSourcelessTheme(candidate)) {
+        return candidate;
+    }
+
+    QSettings globalPlasmarc(QStringLiteral("/etc/xdg/plasmarc"), QSettings::IniFormat);
+    globalPlasmarc.beginGroup(QStringLiteral("Theme"));
+    candidate = globalPlasmarc.value(QStringLiteral("name")).toString().trimmed();
+    globalPlasmarc.endGroup();
+    if (isValidSourcelessTheme(candidate)) {
+        return candidate;
+    }
+
+    return QStringLiteral("SourcelessGlass");
+}
+
 SystemBackend::SystemBackend(const QString &startPage, QObject *parent)
     : QObject(parent)
     , m_initialPage(startPage.isEmpty() ? QStringLiteral("home") : startPage)
@@ -319,6 +368,14 @@ void SystemBackend::loadStaticSystemInfo()
     } else {
         m_hwid = QStringLiteral("SL-VERIFIED-NODE");
     }
+
+    // Initialize saved theme & blur synchronously so Frame 0 renders the active user theme
+    const QString homePath = QDir::homePath();
+    m_currentTheme = detectSavedTheme(homePath);
+    QSettings kwinrcInit(homePath + QStringLiteral("/.config/kwinrc"), QSettings::IniFormat);
+    kwinrcInit.beginGroup(QStringLiteral("Plugins"));
+    m_blurEnabled = kwinrcInit.value(QStringLiteral("blurEnabled"), m_currentTheme != QStringLiteral("SourcelessObsidian")).toBool();
+    kwinrcInit.endGroup();
 }
 
 void SystemBackend::refreshGpuInfoAsync()
@@ -349,13 +406,12 @@ void SystemBackend::scheduleStartupRefresh()
     refreshSecurity();
     refreshBluetooth();
     refreshUserProfile();
+    refreshPersonalization();
 
     if (m_initialPage == QStringLiteral("system")) {
         refreshPower();
     } else if (m_initialPage == QStringLiteral("bluetooth") || m_initialPage == QStringLiteral("printers")) {
         refreshPrinters();
-    } else if (m_initialPage == QStringLiteral("personalization")) {
-        refreshPersonalization();
     } else if (m_initialPage == QStringLiteral("apps")) {
         refreshApps();
     } else if (m_initialPage == QStringLiteral("time")) {
@@ -2288,19 +2344,7 @@ void SystemBackend::refreshPersonalization()
             PersonalizationSnapshot snap;
 
             // Active Plasma desktop theme
-            QSettings plasmarc(homePath + QStringLiteral("/.config/plasmarc"), QSettings::IniFormat);
-            plasmarc.beginGroup(QStringLiteral("Theme"));
-            QString activeTheme = plasmarc.value(QStringLiteral("name")).toString().trimmed();
-            plasmarc.endGroup();
-            if (activeTheme.isEmpty()) {
-                QSettings globalPlasmarc(QStringLiteral("/etc/xdg/plasmarc"), QSettings::IniFormat);
-                globalPlasmarc.beginGroup(QStringLiteral("Theme"));
-                activeTheme = globalPlasmarc.value(QStringLiteral("name"), QStringLiteral("SourcelessGlass")).toString().trimmed();
-                globalPlasmarc.endGroup();
-            }
-            if (activeTheme.isEmpty()) {
-                activeTheme = QStringLiteral("SourcelessGlass");
-            }
+            const QString activeTheme = detectSavedTheme(homePath);
             snap.currentTheme = activeTheme;
 
             // Index Look-and-Feel thumbnails & mapped desktop theme IDs
@@ -2619,6 +2663,15 @@ void SystemBackend::applyTheme(const QString &themeId)
     const QString pairedWallpaper = findPairedWallpaperForTheme(themeId);
     const QString homePath = QDir::homePath();
 
+    // Persist explicit theme selection synchronously before UI notification
+    const QString confDir = homePath + QStringLiteral("/.config/sourceless");
+    QDir().mkpath(confDir);
+    QFile themeFile(confDir + QStringLiteral("/theme.conf"));
+    if (themeFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        themeFile.write(QByteArray("theme=") + themeId.toUtf8() + '\n');
+        themeFile.close();
+    }
+
     // Update UI state synchronously first for zero-stall live theme morphing
     m_blurEnabled = hasBlur;
     m_currentTheme = themeId;
@@ -2640,7 +2693,13 @@ void SystemBackend::applyTheme(const QString &themeId)
     notifyStatus(QStringLiteral("System theme applied: %1").arg(displayName));
     emit personalizationChanged();
 
-    // Apply KDE, Kvantum, Aurorae, GTK, and Wallpaper asynchronously off the UI thread
+    // Delegate Plasma Shell, Dolphin, Kvantum, Aurorae, Icon, and GTK reload to detached helper
+    if (QFileInfo::exists(QStringLiteral("/usr/bin/sourceless-apply-theme"))) {
+        QProcess::startDetached(QStringLiteral("/usr/bin/sourceless-apply-theme"), {themeId, pairedWallpaper});
+        return;
+    }
+
+    // Dev fallback when helper script is not installed
     m_workerPool.start([themeId, desktopMeta, lnfMeta, hasBlur, pairedWallpaper, homePath]() {
         if (QFileInfo::exists(desktopMeta)) {
             QProcess::execute(QStringLiteral("plasma-apply-desktoptheme"), {themeId});

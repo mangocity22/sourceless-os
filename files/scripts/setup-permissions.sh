@@ -113,7 +113,7 @@ mkdir -p /var/lib/sourceless-update /var/cache/sourceless-update
 chmod 755 /var/lib/sourceless-update /var/cache/sourceless-update 2>/dev/null || true
 chmod +x /usr/bin/sourceless-first-login.sh 2>/dev/null || true
 chmod +x /usr/bin/sourceless-fix-home.sh 2>/dev/null || true
-chmod 755 /usr/bin/sourceless-startup-sound /usr/bin/sourceless-welcome 2>/dev/null || true
+chmod 755 /usr/bin/sourceless-startup-sound /usr/bin/sourceless-welcome /usr/bin/sourceless-apply-theme 2>/dev/null || true
 chmod 644 /etc/xdg/autostart/sourceless-startup-sound.desktop /usr/share/applications/sourceless-welcome.desktop 2>/dev/null || true
 chmod 644 /etc/xdg/plasma_workspace.notifyrc /etc/xdg/kcminputrc 2>/dev/null || true
 chmod +x /usr/bin/sourceless-support-dialog.py 2>/dev/null || true

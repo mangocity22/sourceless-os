@@ -10,10 +10,11 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sourceless"
 MARKER="$STATE_DIR/first-login.done"
 DESIGN_V3_MARKER="$STATE_DIR/design-v3.done"
 DESIGN_V4_MARKER="$STATE_DIR/design-v4.done"
+DESIGN_V5_MARKER="$STATE_DIR/design-v5.done"
 
 mkdir -p "$STATE_DIR"
 
-if [[ -f "$MARKER" && -f "$DESIGN_V3_MARKER" && -f "$DESIGN_V4_MARKER" ]]; then
+if [[ -f "$MARKER" && -f "$DESIGN_V3_MARKER" && -f "$DESIGN_V4_MARKER" && -f "$DESIGN_V5_MARKER" ]]; then
     exit 0
 fi
 
@@ -236,6 +237,43 @@ EOF
     fi
 
     touch "$DESIGN_V4_MARKER"
+fi
+
+# One-time migration to persist theme.conf and purge stale KDE icon caches (v5)
+if [[ ! -f "$DESIGN_V5_MARKER" ]]; then
+    ACTIVE_THEME=""
+    if [ -f "$HOME/.config/sourceless/theme.conf" ]; then
+        ACTIVE_THEME="$(grep -m1 '^theme=' "$HOME/.config/sourceless/theme.conf" 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')"
+    fi
+    if [ -z "$ACTIVE_THEME" ] && [ -f "$HOME/.config/plasmarc" ]; then
+        ACTIVE_THEME="$(grep -m1 '^name=' "$HOME/.config/plasmarc" 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')"
+    fi
+    if [ -z "$ACTIVE_THEME" ] && [ -f "$HOME/.config/kdeglobals" ]; then
+        ACTIVE_THEME="$(grep -m1 '^ColorScheme=' "$HOME/.config/kdeglobals" 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')"
+    fi
+    [ -d "/usr/share/plasma/desktoptheme/${ACTIVE_THEME}" ] || ACTIVE_THEME="SourcelessGlass"
+
+    mkdir -p "$HOME/.config/sourceless"
+    printf 'theme=%s\n' "$ACTIVE_THEME" > "$HOME/.config/sourceless/theme.conf"
+
+    ICON_THEME="SourcelessIcons"
+    case "$ACTIVE_THEME" in
+        SourcelessLunaria) ICON_THEME="SourcelessIcons-Lunaria" ;;
+        SourcelessCrimson) ICON_THEME="SourcelessIcons-Crimson" ;;
+        SourcelessAurora) ICON_THEME="SourcelessIcons-Aurora" ;;
+        SourcelessSolaris) ICON_THEME="SourcelessIcons-Solaris" ;;
+        SourcelessObsidian) ICON_THEME="SourcelessIcons-Obsidian" ;;
+    esac
+    [ -d "/usr/share/icons/${ICON_THEME}" ] || ICON_THEME="SourcelessIcons"
+
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file "$HOME/.config/kdeglobals" --group Icons --key Theme "$ICON_THEME" 2>/dev/null || true
+    fi
+    rm -rf "$HOME/.cache/icon-cache.kcache" \
+           "$HOME"/.cache/plasma_theme_*.kcache \
+           "$HOME"/.cache/plasma-svgelements* 2>/dev/null || true
+
+    touch "$DESIGN_V5_MARKER"
 fi
 
 exit 0

@@ -135,6 +135,9 @@ if command -v kwriteconfig6 >/dev/null 2>&1; then
     fi
 fi
 
+mkdir -p "${USER_HOME}/.config/sourceless"
+printf 'theme=%s\n' "$THEME_VAL" > "${USER_HOME}/.config/sourceless/theme.conf"
+
 for gtk_sub in gtk-3.0 gtk-4.0; do
     mkdir -p "${USER_HOME}/.config/${gtk_sub}"
     if [ "$THEME_VAL" = "SourcelessLunaria" ]; then
