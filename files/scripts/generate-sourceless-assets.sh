@@ -464,8 +464,9 @@ print("[Sourceless] Generated 5 companion themes: Lunaria, Crimson, Aurora, Sola
 # Part C: Render 6 Theme Thumbnails & 4 Bespoke 4K Wallpapers
 # -----------------------------------------------------------------------------
 try:
-    from PyQt6.QtCore import QPointF, QRectF, Qt
+    from PyQt6.QtCore import QByteArray, QPointF, QRectF, Qt
     from PyQt6.QtGui import (
+        QBrush,
         QColor,
         QGuiApplication,
         QImage,
@@ -550,7 +551,184 @@ try:
     render_theme_preview("SourcelessSolaris", "#2B1E0D", "#0E0904", "#171109", "#F59E0B", "#FDE047", 220, False)
     render_theme_preview("SourcelessObsidian", "#05070B", "#020204", "#050609", "#38BDF8", "#7DD3FC", 252, False)
 
-    def render_4k_wallpaper(dir_name, display_name, sky_stops, orbs, waves):
+    def build_logo_svg(col_start, col_end, dot_col, include_hex=False):
+        hex_part = ""
+        if include_hex:
+            hex_part = (
+                '<path fill="url(#slg)" d="M255.8,510.2c-8.4,0-16.7-2.2-24.2-6.5l-178.4-103'
+                'c-14.9-8.6-24.2-24.6-24.2-41.8v-206.1c0-17.2,9.3-33.2,24.2-41.8L231.7,8'
+                'c14.9-8.6,33.4-8.6,48.3,0l178.4,103c14.9,8.6,24.2,24.6,24.2,41.8v206.1'
+                'c0,17.2-9.3,33.2-24.2,41.8l-178.4,103c-7.5,4.3-15.8,6.5-24.2,6.5Z'
+                'M255.8,8c-7.2,0-14.5,1.9-20.9,5.6L56.4,116.6c-12.9,7.5-20.9,21.4-20.9,36.3v206.1'
+                'c0,14.9,8,28.8,20.9,36.3l178.4,103c12.9,7.5,29,7.5,41.9,0l178.4-103'
+                'c12.9-7.5,20.9-21.4,20.9-36.3v-206.1c0-14.9-8-28.8-20.9-36.3L276.8,13.6'
+                'c-6.5-3.7-13.7-5.6-20.9-5.6Z"/>'
+            )
+        p1 = (
+            "M281.4,340.3c.1.6.2,1.1.2,1.7,0,3.7-2.6,7-6.3,7.8l-112.9,23.9-30.8-33.1"
+            "-32.7-35.1-29-31.1,48.9-179.7,61.3,68.1-36.2,133.2,92.9-19.7"
+            "c4.1-.9,8.5,1.4,9.7,5.4.7,2.4.3,4.8-1,6.7-1.1,1.7-2.9,3-5,3.4l-19.6,4.2"
+            "c-4.3.9-7.1,5.1-6.2,9.5h0c.9,4.3,5.2,7.1,9.5,6.2l48.8-10.3"
+            "c4.3-.9,8.6,1.8,9.5,6.2.1.5.2,1.1.2,1.6,0,3.7-2.6,7-6.3,7.8l-48.8,10.3"
+            "c-4.3.9-7.1,5.1-6.2,9.5.8,3.8,4.1,6.3,7.8,6.3s1.1,0,1.6-.2l41.4-8.8"
+            "c4.3-.9,8.6,1.8,9.5,6.2Z"
+        )
+        p2 = (
+            "M230.3,171.5c-.1-.6-.2-1.1-.2-1.7,0-3.7,2.6-7,6.3-7.8l112.9-23.9,30.8,33.1"
+            ",32.7,35.1,29,31.1-48.9,179.7-61.3-68.1,36.2-133.2-92.9,19.7"
+            "c-4.1.9-8.5-1.4-9.7-5.4-.7-2.4-.3-4.8,1-6.7,1.1-1.7,2.9-3,5-3.4l19.6-4.2"
+            "c4.3-.9,7.1-5.1,6.2-9.5h0c-.9-4.3-5.2-7.1-9.5-6.2l-48.8,10.3"
+            "c-4.3.9-8.6-1.8-9.5-6.2-.1-.5-.2-1.1-.2-1.6,0-3.7,2.6-7,6.3-7.8l48.8-10.3"
+            "c4.3-.9,7.1-5.1,6.2-9.5-.8-3.8-4.1-6.3-7.8-6.3s-1.1,0-1.6.2l-41.4,8.8"
+            "c-4.3.9-8.6-1.8-9.5-6.2Z"
+        )
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">\n'
+            '  <defs>\n'
+            '    <linearGradient id="slg" x1="29.1" y1="255.9" x2="482.6" y2="255.9" gradientUnits="userSpaceOnUse">\n'
+            f'      <stop offset="0" stop-color="{col_start}"/>\n'
+            f'      <stop offset="1" stop-color="{col_end}"/>\n'
+            '    </linearGradient>\n'
+            '  </defs>\n'
+            f'  {hex_part}\n'
+            f'  <circle fill="{dot_col}" cx="261.7" cy="277.6" r="6"/>\n'
+            f'  <circle fill="{dot_col}" cx="297.7" cy="303.3" r="6"/>\n'
+            f'  <circle fill="{dot_col}" cx="249.8" cy="235.5" r="6"/>\n'
+            f'  <circle fill="{dot_col}" cx="213.7" cy="209.8" r="6"/>\n'
+            f'  <path fill="url(#slg)" d="{p1}"/>\n'
+            f'  <path fill="url(#slg)" d="{p2}"/>\n'
+            '</svg>\n'
+        )
+
+    def render_logo_image(size_px, col_start, col_end, dot_col, include_hex=False):
+        svg_bytes = build_logo_svg(col_start, col_end, dot_col, include_hex=include_hex).encode("utf-8")
+        img = QImage.fromData(QByteArray(svg_bytes), "SVG")
+        if img.isNull():
+            try:
+                from PyQt6.QtSvg import QSvgRenderer
+                img = QImage(size_px, size_px, QImage.Format.Format_ARGB32_Premultiplied)
+                img.fill(Qt.GlobalColor.transparent)
+                sp = QPainter(img)
+                renderer = QSvgRenderer(QByteArray(svg_bytes))
+                renderer.render(sp, QRectF(0, 0, size_px, size_px))
+                sp.end()
+            except Exception:
+                img = QImage()
+        if img.isNull():
+            fallback_png = pathlib.Path("/usr/share/plymouth/themes/spinner/sourceless-logo.png")
+            if fallback_png.exists():
+                base = QImage(str(fallback_png)).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+                if not base.isNull():
+                    base = base.scaled(
+                        size_px,
+                        size_px,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                    tp = QPainter(base)
+                    tp.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+                    grad = QLinearGradient(0, 0, base.width(), base.height())
+                    grad.setColorAt(0.0, QColor(col_start))
+                    grad.setColorAt(1.0, QColor(col_end))
+                    tp.fillRect(base.rect(), grad)
+                    tp.end()
+                    return base
+            return img
+        if img.width() != size_px or img.height() != size_px:
+            img = img.scaled(
+                size_px,
+                size_px,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        return img
+
+    def draw_sourceless_wordmark(painter, cx, cy, h, stops, shadow_color):
+        w = h * 1.06
+        gap = h * 0.34
+        r = h * 0.22
+        sw = h * 0.132
+        letters = "SOURCELESS"
+        total_w = len(letters) * w + (len(letters) - 1) * gap
+        x_start = cx - total_w * 0.5
+        top = cy - h * 0.5
+        bot = cy + h * 0.5
+        mid_y = cy
+
+        gp = QPainterPath()
+        for idx, ch in enumerate(letters):
+            x = x_start + idx * (w + gap)
+            if ch == "S":
+                gp.moveTo(x + w, top)
+                gp.lineTo(x + r, top)
+                gp.quadTo(x, top, x, top + r)
+                gp.lineTo(x, mid_y - r)
+                gp.quadTo(x, mid_y, x + r, mid_y)
+                gp.lineTo(x + w - r, mid_y)
+                gp.quadTo(x + w, mid_y, x + w, mid_y + r)
+                gp.lineTo(x + w, bot - r)
+                gp.quadTo(x + w, bot, x + w - r, bot)
+                gp.lineTo(x, bot)
+            elif ch == "O":
+                gp.addRoundedRect(QRectF(x, top, w, h), r, r)
+            elif ch == "U":
+                gp.moveTo(x, top)
+                gp.lineTo(x, bot - r)
+                gp.quadTo(x, bot, x + r, bot)
+                gp.lineTo(x + w - r, bot)
+                gp.quadTo(x + w, bot, x + w, bot - r)
+                gp.lineTo(x + w, top)
+            elif ch == "R":
+                gp.moveTo(x, bot)
+                gp.lineTo(x, top)
+                gp.lineTo(x + w - r, top)
+                gp.quadTo(x + w, top, x + w, top + r)
+                gp.lineTo(x + w, mid_y - r)
+                gp.quadTo(x + w, mid_y, x + w - r, mid_y)
+                gp.lineTo(x, mid_y)
+                gp.moveTo(x + w * 0.56, mid_y)
+                gp.lineTo(x + w, bot)
+            elif ch == "C":
+                gp.moveTo(x + w, top)
+                gp.lineTo(x + r, top)
+                gp.quadTo(x, top, x, top + r)
+                gp.lineTo(x, bot - r)
+                gp.quadTo(x, bot, x + r, bot)
+                gp.lineTo(x + w, bot)
+            elif ch == "E":
+                gp.moveTo(x, top)
+                gp.lineTo(x + w, top)
+                gp.moveTo(x, mid_y)
+                gp.lineTo(x + w, mid_y)
+                gp.moveTo(x, bot)
+                gp.lineTo(x + w, bot)
+            elif ch == "L":
+                gp.moveTo(x, top)
+                gp.lineTo(x, bot - r)
+                gp.quadTo(x, bot, x + r, bot)
+                gp.lineTo(x + w, bot)
+
+        painter.save()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Soft ambient depth shadow behind glyphs
+        sh_pen = QPen(shadow_color, sw + 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.translate(0.0, 6.0)
+        painter.setPen(sh_pen)
+        painter.drawPath(gp)
+        painter.translate(0.0, -6.0)
+
+        wgrad = QLinearGradient(x_start, cy, x_start + total_w, cy)
+        for pos, col_hex in stops:
+            wgrad.setColorAt(pos, QColor(col_hex))
+        main_pen = QPen(QBrush(wgrad), sw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(main_pen)
+        painter.drawPath(gp)
+        painter.restore()
+        return total_w
+
+    def render_4k_wallpaper(dir_name, display_name, sky_stops, orbs, waves, brand=None):
         wp_dir = pathlib.Path(f"/usr/share/wallpapers/{dir_name}")
         wp_img_dir = wp_dir / "contents" / "images"
         wp_img_dir.mkdir(parents=True, exist_ok=True)
@@ -566,6 +744,7 @@ try:
         wp = QImage(3840, 2160, QImage.Format.Format_RGB32)
         p = QPainter(wp)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         sky = QLinearGradient(0, 0, 3840, 2160)
         for pos, col in sky_stops:
@@ -609,6 +788,89 @@ try:
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(edge)
 
+        if brand:
+            is_light = brand.get("is_light", False)
+            shadow_col = QColor(15, 23, 42, 34) if is_light else QColor(0, 0, 0, 95)
+            glow_col = QColor(brand["glow_col"])
+
+            if brand.get("layout") == "stacked":
+                cx, logo_cy, word_cy = 1920.0, 810.0, 1120.0
+                halo = QRadialGradient(QPointF(cx, logo_cy + 30.0), 560.0)
+                halo.setColorAt(0.0, glow_col)
+                halo.setColorAt(1.0, QColor(0, 0, 0, 0))
+                p.fillRect(0, 0, 3840, 2160, halo)
+
+                for ring_r, ring_op in ((258.0, 72), (336.0, 34)):
+                    rc = QColor(brand["logo_c2"])
+                    rc.setAlpha(ring_op)
+                    p.setPen(QPen(rc, 2.2))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawEllipse(QPointF(cx, logo_cy), ring_r, ring_r)
+
+                logo_size = 380
+                logo_img = render_logo_image(
+                    logo_size,
+                    brand["logo_c1"],
+                    brand["logo_c2"],
+                    brand["dot_col"],
+                    include_hex=brand.get("include_hex", True),
+                )
+                if not logo_img.isNull():
+                    p.drawImage(
+                        QRectF(cx - logo_img.width() * 0.5, logo_cy - logo_img.height() * 0.5, logo_img.width(), logo_img.height()),
+                        logo_img,
+                    )
+                draw_sourceless_wordmark(p, cx, word_cy, 74.0, brand["word_stops"], shadow_col)
+            else:
+                cx, cy = 1920.0, 930.0
+                halo = QRadialGradient(QPointF(cx, cy), 820.0)
+                halo.setColorAt(0.0, glow_col)
+                halo.setColorAt(1.0, QColor(0, 0, 0, 0))
+                p.fillRect(0, 0, 3840, 2160, halo)
+
+                logo_size = 188
+                word_h = 84.0
+                spacing = 54.0
+                word_w = (10 * 1.06 + 9 * 0.34) * word_h
+                total_lockup = logo_size + spacing + word_w
+                left_x = cx - total_lockup * 0.5
+
+                logo_img = render_logo_image(
+                    logo_size,
+                    brand["logo_c1"],
+                    brand["logo_c2"],
+                    brand["dot_col"],
+                    include_hex=brand.get("include_hex", False),
+                )
+                if not logo_img.isNull():
+                    if brand.get("rings", False):
+                        logo_center = QPointF(left_x + logo_size * 0.5, cy)
+                        for ring_r, ring_op in ((128.0, 54), (168.0, 26)):
+                            rc = QColor(brand["logo_c2"])
+                            rc.setAlpha(ring_op)
+                            p.setPen(QPen(rc, 2.0))
+                            p.setBrush(Qt.BrushStyle.NoBrush)
+                            p.drawEllipse(logo_center, ring_r, ring_r)
+                    p.drawImage(
+                        QRectF(left_x + (logo_size - logo_img.width()) * 0.5, cy - logo_img.height() * 0.5, logo_img.width(), logo_img.height()),
+                        logo_img,
+                    )
+
+                word_cx = left_x + logo_size + spacing + word_w * 0.5
+                draw_sourceless_wordmark(p, word_cx, cy, word_h, brand["word_stops"], shadow_col)
+
+                if brand.get("hairline", False):
+                    line_y = cy + 92.0
+                    lg = QLinearGradient(cx - 520.0, line_y, cx + 520.0, line_y)
+                    lc0 = QColor(brand["logo_c1"]); lc0.setAlpha(0)
+                    lc1 = QColor(brand["logo_c2"]); lc1.setAlpha(150)
+                    lc2 = QColor(brand["logo_c1"]); lc2.setAlpha(0)
+                    lg.setColorAt(0.0, lc0)
+                    lg.setColorAt(0.5, lc1)
+                    lg.setColorAt(1.0, lc2)
+                    p.setPen(QPen(QBrush(lg), 2.4))
+                    p.drawLine(QPointF(cx - 520.0, line_y), QPointF(cx + 520.0, line_y))
+
         p.end()
         jpg_out = wp_img_dir / "3840x2160.jpg"
         if not wp.save(str(jpg_out), "JPG", 94):
@@ -622,6 +884,17 @@ try:
         [(1340, 920, 1280, "#6366F1", "#0EA5E9", 68, QColor(237, 242, 252, 0)),
          (1500, 1090, 1440, "#38BDF8", "#818CF8", 52, QColor(237, 242, 252, 0)),
          (1660, 1240, 1580, "#4F46E5", "#22D3EE", 38, QColor(237, 242, 252, 0))],
+        brand={
+            "layout": "horizontal",
+            "logo_c1": "#4F46E5",
+            "logo_c2": "#0EA5E9",
+            "dot_col": "#0284C7",
+            "word_stops": [(0.0, "#1E293B"), (0.5, "#4F46E5"), (1.0, "#0284C7")],
+            "glow_col": QColor(255, 255, 255, 195),
+            "is_light": True,
+            "include_hex": False,
+            "rings": True,
+        },
     )
     render_4k_wallpaper(
         "Sourceless-Crimson-Nebula",
@@ -631,6 +904,16 @@ try:
         [(1320, 920, 1280, "#F43F5E", "#FB923C", 78, QColor(15, 3, 8, 0)),
          (1490, 1080, 1430, "#FB7185", "#FBBF24", 54, QColor(15, 3, 8, 0)),
          (1650, 1230, 1570, "#E11D48", "#FB923C", 40, QColor(15, 3, 8, 0))],
+        brand={
+            "layout": "horizontal",
+            "logo_c1": "#F43F5E",
+            "logo_c2": "#FB923C",
+            "dot_col": "#FBBF24",
+            "word_stops": [(0.0, "#FFF1F4"), (0.55, "#FB7185"), (1.0, "#FB923C")],
+            "glow_col": QColor(244, 63, 94, 68),
+            "is_light": False,
+            "include_hex": False,
+        },
     )
     render_4k_wallpaper(
         "Sourceless-Cyber-Aurora",
@@ -640,6 +923,16 @@ try:
         [(1320, 920, 1280, "#10B981", "#22D3EE", 78, QColor(3, 13, 10, 0)),
          (1480, 1080, 1420, "#34D399", "#38BDF8", 54, QColor(3, 13, 10, 0)),
          (1640, 1220, 1560, "#059669", "#2DD4BF", 40, QColor(3, 13, 10, 0))],
+        brand={
+            "layout": "stacked",
+            "logo_c1": "#10B981",
+            "logo_c2": "#22D3EE",
+            "dot_col": "#A7FF52",
+            "word_stops": [(0.0, "#A7F3D0"), (0.5, "#10B981"), (1.0, "#22D3EE")],
+            "glow_col": QColor(16, 185, 129, 72),
+            "is_light": False,
+            "include_hex": True,
+        },
     )
     render_4k_wallpaper(
         "Sourceless-Solaris-Gold",
@@ -649,6 +942,17 @@ try:
         [(1320, 920, 1280, "#F59E0B", "#FDE047", 76, QColor(13, 9, 4, 0)),
          (1480, 1080, 1420, "#FBBF24", "#FB923C", 54, QColor(13, 9, 4, 0)),
          (1640, 1220, 1560, "#D97706", "#FACC15", 40, QColor(13, 9, 4, 0))],
+        brand={
+            "layout": "horizontal",
+            "logo_c1": "#FEF08A",
+            "logo_c2": "#F59E0B",
+            "dot_col": "#FEF08A",
+            "word_stops": [(0.0, "#FEFCE8"), (0.5, "#FDE047"), (1.0, "#F59E0B")],
+            "glow_col": QColor(245, 158, 11, 68),
+            "is_light": False,
+            "include_hex": False,
+            "hairline": True,
+        },
     )
     print("[Sourceless] Rendered 6 theme previews & 4 bespoke 4K wallpapers.")
 except Exception as exc:
