@@ -65,7 +65,7 @@ PlasmoidItem {
                 id: timeLabel
                 text: Qt.formatTime(new Date(), "hh:mm")
                 color: root.isLightPanel ? "#334155" : Kirigami.Theme.textColor
-                font.pixelSize: root.isLightPanel ? 13 : 13.5
+                font.pixelSize: root.isLightPanel ? 13 : 14
                 font.weight: Font.DemiBold
                 font.letterSpacing: 0.35
                 Layout.alignment: Qt.AlignHCenter
@@ -75,7 +75,7 @@ PlasmoidItem {
                 id: dateLabel
                 text: Qt.formatDate(new Date(), "dd.MM.yyyy")
                 color: root.isLightPanel ? "#64748B" : Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.72)
-                font.pixelSize: 10.5
+                font.pixelSize: 11
                 font.weight: Font.Medium
                 Layout.alignment: Qt.AlignHCenter
             }
