@@ -11,6 +11,12 @@ PlasmoidItem {
     // Use native Plasma 6 NoBackground hint without mutating containment properties
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
 
+    readonly property bool isLightPanel: (
+        Kirigami.Theme.backgroundColor.r * 0.299 +
+        Kirigami.Theme.backgroundColor.g * 0.587 +
+        Kirigami.Theme.backgroundColor.b * 0.114
+    ) > 0.55
+
     // Compact taskbar representation (theme-adaptive time and date inside hover spring pill)
     compactRepresentation: Item {
         id: compactRoot
@@ -58,17 +64,19 @@ PlasmoidItem {
             Text {
                 id: timeLabel
                 text: Qt.formatTime(new Date(), "hh:mm")
-                color: Kirigami.Theme.textColor
-                font.pixelSize: 14
-                font.bold: true
+                color: root.isLightPanel ? "#334155" : Kirigami.Theme.textColor
+                font.pixelSize: root.isLightPanel ? 13 : 13.5
+                font.weight: Font.DemiBold
+                font.letterSpacing: 0.35
                 Layout.alignment: Qt.AlignHCenter
             }
 
             Text {
                 id: dateLabel
                 text: Qt.formatDate(new Date(), "dd.MM.yyyy")
-                color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.72)
-                font.pixelSize: 11
+                color: root.isLightPanel ? "#64748B" : Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.72)
+                font.pixelSize: 10.5
+                font.weight: Font.Medium
                 Layout.alignment: Qt.AlignHCenter
             }
         }
@@ -106,9 +114,9 @@ PlasmoidItem {
                     id: fullDateLabel
                     anchors.centerIn: parent
                     text: Qt.formatDate(new Date(), "dddd, dd MMMM yyyy")
-                    color: Kirigami.Theme.textColor
+                    color: root.isLightPanel ? "#334155" : Kirigami.Theme.textColor
                     font.pixelSize: 13
-                    font.bold: true
+                    font.weight: Font.DemiBold
                 }
             }
 

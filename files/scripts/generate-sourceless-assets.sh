@@ -238,7 +238,7 @@ LUNARIA_REMAP = [
     ('fill="#FFFFFF" fill-opacity="0.03"', 'fill="#161C30" fill-opacity="0.03"'),
     ('stroke="#FFFFFF" stroke-opacity="0.14"', 'stroke="#161C30" stroke-opacity="0.14"'),
     ("#D5DCFA", "#242E4C"),
-    ("#eff0f1", "#161C30"),
+    ("#eff0f1", "#334155"),
     ("15,18,30", "238,242,250"),
     ("20,24,39", "228,234,247"),
     ("11,14,23", "255,255,255"),
@@ -1177,7 +1177,7 @@ ICON_PALETTES = {
     },
     "SourcelessIcons-Lunaria": {
         "name": "Sourceless Icons Lunaria Light",
-        "inherits": "SourcelessIcons,breeze,hicolor",
+        "inherits": "breeze,SourcelessIcons,hicolor",
         "tab": ("#4F46E5", "#3730A3"),
         "pocket": ("#38BDF8", "#4F46E5"),
         "rim": ("#FFFFFF", "#0EA5E9"),
@@ -1272,7 +1272,7 @@ def build_all_icon_themes(icons_root_str="/usr/share/icons"):
             f"Inherits={pal['inherits']}\n"
             "Directories=places/16,places/22,places/32,places/48,places/64,places/96,"
             "devices/16,devices/22,devices/64,scalable/apps,status/22\n\n"
-            "[status/22]\nSize=22\nContext=Status\nType=Scalable\nMinSize=16\nMaxSize=256\n\n"
+            "[status/22]\nSize=22\nContext=Status\nType=Scalable\nMinSize=16\nMaxSize=256\nFollowColorScheme=true\n\n"
         )
         for sz in (16, 22, 32, 48, 64, 96):
             index_txt += f"[places/{sz}]\nSize={sz}\nContext=Places\nType=Scalable\nMinSize=16\nMaxSize=512\n\n"
@@ -1301,6 +1301,19 @@ def build_all_icon_themes(icons_root_str="/usr/share/icons"):
 
         st22 = pack_dir / "status" / "22"
         st22.mkdir(parents=True, exist_ok=True)
+        if pack_id == "SourcelessIcons-Lunaria":
+            base_st22 = icons_root / "SourcelessIcons" / "status" / "22"
+            if base_st22.exists():
+                for src_svg in sorted(base_st22.glob("*.svg")):
+                    if src_svg.name in ("drive-harddisk.svg", "drive-removable-media.svg"):
+                        continue
+                    remapped_svg = src_svg.read_text(encoding="utf-8")
+                    remapped_svg = (
+                        remapped_svg.replace("#eff0f1", "#334155")
+                        .replace("#EFF0F1", "#334155")
+                        .replace("#A7FF52", "#4F46E5")
+                    )
+                    (st22 / src_svg.name).write_text(remapped_svg, encoding="utf-8")
         (st22 / "drive-harddisk.svg").write_text(hdd_svg, encoding="utf-8")
         (st22 / "drive-removable-media.svg").write_text(usb_svg, encoding="utf-8")
 

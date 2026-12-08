@@ -114,10 +114,19 @@ SystemBackend::SystemBackend(const QString &startPage, QObject *parent)
             revertDisplayOrientation();
         }
     });
+
+    // Coalesce rapid theme switches so only the final selection triggers shell reloads
+    m_themeApplyTimer.setSingleShot(true);
+    m_themeApplyTimer.setInterval(250);
+    connect(&m_themeApplyTimer, &QTimer::timeout, this, &SystemBackend::dispatchPendingThemeApply);
 }
 
 SystemBackend::~SystemBackend()
 {
+    if (m_themeApplyTimer.isActive()) {
+        m_themeApplyTimer.stop();
+        dispatchPendingThemeApply();
+    }
     m_destroying.store(true, std::memory_order_relaxed);
     m_periodicTimer.stop();
     m_orientationRevertTimer.stop();
@@ -2648,12 +2657,11 @@ static QString iconThemeForTheme(const QString &themeId)
 
 void SystemBackend::applyTheme(const QString &themeId)
 {
-    if (themeId.isEmpty()) {
+    if (themeId.isEmpty() || themeId == m_currentTheme) {
         return;
     }
 
     const QString desktopMeta = QStringLiteral("/usr/share/plasma/desktoptheme/") + themeId + QStringLiteral("/metadata.json");
-    const QString lnfMeta = QStringLiteral("/usr/share/plasma/look-and-feel/") + themeId + QStringLiteral("/metadata.json");
     bool hasBlur = (themeId != QStringLiteral("SourcelessObsidian"));
     if (QFileInfo::exists(desktopMeta)) {
         const QJsonObject meta = readJsonMetadata(desktopMeta);
@@ -2693,7 +2701,21 @@ void SystemBackend::applyTheme(const QString &themeId)
     notifyStatus(QStringLiteral("System theme applied: %1").arg(displayName));
     emit personalizationChanged();
 
-    // Delegate Plasma Shell, Dolphin, Kvantum, Aurorae, Icon, and GTK reload to detached transient unit
+    // Debounce external Plasma/Kvantum/Icon reload so rapid clicks coalesce cleanly
+    m_pendingThemeId = themeId;
+    m_pendingThemeWallpaper = pairedWallpaper;
+    m_themeApplyTimer.start();
+}
+
+void SystemBackend::dispatchPendingThemeApply()
+{
+    const QString themeId = m_pendingThemeId;
+    const QString pairedWallpaper = m_pendingThemeWallpaper;
+    if (themeId.isEmpty()) {
+        return;
+    }
+
+    // Delegate Plasma Shell, Kvantum, Aurorae, Icon, and GTK reload to detached transient unit
     if (QFileInfo::exists(QStringLiteral("/usr/bin/sourceless-apply-theme"))) {
         if (QStandardPaths::findExecutable(QStringLiteral("systemd-run")).isEmpty() ||
             !QProcess::startDetached(QStringLiteral("systemd-run"),
@@ -2702,6 +2724,15 @@ void SystemBackend::applyTheme(const QString &themeId)
             QProcess::startDetached(QStringLiteral("/usr/bin/sourceless-apply-theme"), {themeId, pairedWallpaper});
         }
         return;
+    }
+
+    const QString desktopMeta = QStringLiteral("/usr/share/plasma/desktoptheme/") + themeId + QStringLiteral("/metadata.json");
+    const QString lnfMeta = QStringLiteral("/usr/share/plasma/look-and-feel/") + themeId + QStringLiteral("/metadata.json");
+    const QString homePath = QDir::homePath();
+    bool hasBlur = (themeId != QStringLiteral("SourcelessObsidian"));
+    if (QFileInfo::exists(desktopMeta)) {
+        const QJsonObject meta = readJsonMetadata(desktopMeta);
+        hasBlur = meta.value(QStringLiteral("BlurEffect")).toObject().value(QStringLiteral("enabled")).toBool(hasBlur);
     }
 
     // Dev fallback when helper script is not installed

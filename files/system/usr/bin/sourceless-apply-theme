@@ -2,7 +2,7 @@
 # =============================================================================
 # SourceLess OS - Detached Theme & Desktop Shell Synchronizer
 # Applies Plasma, ColorScheme, Kvantum, Aurorae, Frosted Bento Icons, GTK,
-# wallpaper, and cleanly reloads KWin + Dolphin + Plasma Shell.
+# wallpaper, and cleanly reloads KWin + Qt6 + Plasma Shell with zero app loss.
 # Usage: sourceless-apply-theme <themeId> [wallpaperPath]
 # =============================================================================
 set -uo pipefail
@@ -35,9 +35,17 @@ fi
 
 QDBUS="$(command -v qdbus-qt6 || command -v qdbus6 || true)"
 
+has_newer_target() {
+    local expected="$1"
+    local cur=""
+    [ -f "$TARGET_FILE" ] && IFS= read -r cur < "$TARGET_FILE" || true
+    [ -n "$cur" ] && [ "$cur" != "$expected" ]
+}
+
 apply_one_theme() {
     local tid="$1"
     local wp="$2"
+    local expected_line="$3"
 
     local desktop_dir="/usr/share/plasma/desktoptheme/${tid}"
     local icon_theme="SourcelessIcons"
@@ -65,37 +73,24 @@ apply_one_theme() {
     esac
     [ -d "/usr/share/icons/${icon_theme}" ] || icon_theme="SourcelessIcons"
 
-    # 1. Persist explicit SourceLess theme state for Control Center & login scripts
-    mkdir -p "$HOME/.config/sourceless"
+    # 1. Persist explicit SourceLess theme state & write all config files up front
+    mkdir -p "$HOME/.config/sourceless" "$HOME/.config/Kvantum"
     printf 'theme=%s\n' "$tid" > "$HOME/.config/sourceless/theme.conf"
 
-    # 2. Apply Plasma desktop theme, color scheme, Kvantum, Aurorae, and Icons
-    if [ -d "$desktop_dir" ]; then
-        command -v plasma-apply-desktoptheme >/dev/null 2>&1 && plasma-apply-desktoptheme "$tid" >/dev/null 2>&1 || true
-        command -v kwriteconfig6 >/dev/null 2>&1 && kwriteconfig6 --file "$HOME/.config/plasmarc" --group Theme --key name "$tid" 2>/dev/null || true
-    elif [ -d "/usr/share/plasma/look-and-feel/${tid}" ]; then
-        command -v plasma-apply-lookandfeel >/dev/null 2>&1 && plasma-apply-lookandfeel -a "$tid" >/dev/null 2>&1 || true
-    fi
-
-    if [ -f "/usr/share/color-schemes/${tid}.colors" ]; then
-        command -v plasma-apply-colorscheme >/dev/null 2>&1 && plasma-apply-colorscheme "$tid" >/dev/null 2>&1 || true
-        command -v kwriteconfig6 >/dev/null 2>&1 && kwriteconfig6 --file "$HOME/.config/kdeglobals" --group General --key ColorScheme "$tid" 2>/dev/null || true
-    fi
-
-    if [ -d "/usr/share/Kvantum/${tid}" ] && command -v kwriteconfig6 >/dev/null 2>&1; then
-        mkdir -p "$HOME/.config/Kvantum"
-        kwriteconfig6 --file "$HOME/.config/Kvantum/kvantum.kvconfig" --group General --key theme "$tid" 2>/dev/null || true
-    fi
-
     if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file "$HOME/.config/plasmarc" --group Theme --key name "$tid" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kdeglobals" --group General --key ColorScheme "$tid" 2>/dev/null || true
+        kwriteconfig6 --file "$HOME/.config/kdeglobals" --group Icons --key Theme "$icon_theme" 2>/dev/null || true
+        if [ -d "/usr/share/Kvantum/${tid}" ]; then
+            kwriteconfig6 --file "$HOME/.config/Kvantum/kvantum.kvconfig" --group General --key theme "$tid" 2>/dev/null || true
+        fi
         if [ -d "/usr/share/aurorae/themes/${tid}" ]; then
             kwriteconfig6 --file "$HOME/.config/kwinrc" --group org.kde.kdecoration2 --key theme "__aurorae__svg__${tid}" 2>/dev/null || true
         fi
         kwriteconfig6 --file "$HOME/.config/kwinrc" --group Plugins --key blurEnabled "$has_blur" 2>/dev/null || true
-        kwriteconfig6 --file "$HOME/.config/kdeglobals" --group Icons --key Theme "$icon_theme" 2>/dev/null || true
     fi
 
-    # 3. Sync GTK 3/4 preferences & Frosted Bento icon pack
+    # 2. Sync GTK 3/4 preferences & Frosted Bento icon pack
     for gtk_sub in gtk-3.0 gtk-4.0; do
         mkdir -p "$HOME/.config/${gtk_sub}"
         if [ "$is_light" = "true" ]; then
@@ -105,37 +100,37 @@ apply_one_theme() {
         fi
     done
 
-    # 4. Purge stale KDE icon/SVG caches so Plasma & Dolphin load fresh icons immediately
+    # 3. Purge stale KDE icon/SVG caches so Plasma & Dolphin load fresh icons immediately
     rm -rf "$HOME/.cache/icon-cache.kcache" \
            "$HOME"/.cache/plasma_theme_*.kcache \
            "$HOME"/.cache/plasma-svgelements* 2>/dev/null || true
 
+    # 4. Run full KDE color-scheme & icon helper updates in parallel
+    if [ -f "/usr/share/color-schemes/${tid}.colors" ] && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+        plasma-apply-colorscheme "$tid" >/dev/null 2>&1 &
+    fi
     for ch_icons in /usr/libexec/plasma-changeicons /usr/lib64/libexec/plasma-changeicons; do
         if [ -x "$ch_icons" ]; then
-            "$ch_icons" "$icon_theme" >/dev/null 2>&1 || true
+            "$ch_icons" "$icon_theme" >/dev/null 2>&1 &
             break
         fi
     done
-
-    if command -v dbus-send >/dev/null 2>&1; then
-        for grp in 0 1 2 3 4 5; do
-            dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged "int32:${grp}" >/dev/null 2>&1 || true
-        done
-        for ctype in 0 4; do
-            dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange "int32:${ctype}" int32:0 >/dev/null 2>&1 || true
-        done
-    fi
+    wait 2>/dev/null || true
 
     # 5. Reconfigure KWin window decorations & blur (without restarting Wayland compositor)
     if [ -n "$QDBUS" ]; then
         "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
     fi
 
+    if has_newer_target "$expected_line"; then
+        return 0
+    fi
+
     # 6. Reload Kvantum style & icons live inside open Qt6/Dolphin windows without closing anything
     if command -v kwriteconfig6 >/dev/null 2>&1 && command -v dbus-send >/dev/null 2>&1; then
         kwriteconfig6 --file "$HOME/.config/kdeglobals" --group KDE --key widgetStyle "Breeze" 2>/dev/null || true
         dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:2 int32:0 >/dev/null 2>&1 || true
-        sleep 0.15
+        sleep 0.08
         kwriteconfig6 --file "$HOME/.config/kdeglobals" --group KDE --key widgetStyle "kvantum" 2>/dev/null || true
         dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:2 int32:0 >/dev/null 2>&1 || true
         dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 >/dev/null 2>&1 || true
@@ -145,24 +140,37 @@ apply_one_theme() {
         dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:4 int32:0 >/dev/null 2>&1 || true
     fi
 
-    # 7. Apply wallpaper and reload Plasma Shell safely (only when KillMode=process keeps user apps alive)
-    if [ -n "$wp" ] && [ -f "$wp" ] && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
-        plasma-apply-wallpaperimage "$wp" >/dev/null 2>&1 || true
+    if has_newer_target "$expected_line"; then
+        return 0
     fi
 
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    # 7. Reload Plasma Shell once (only when KillMode=process keeps user apps alive) and apply wallpaper once
     KILL_MODE="$(systemctl --user show -p KillMode --value plasma-plasmashell.service 2>/dev/null || true)"
+    if [ "$KILL_MODE" != "process" ]; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        KILL_MODE="$(systemctl --user show -p KillMode --value plasma-plasmashell.service 2>/dev/null || true)"
+    fi
+
     if [ "$KILL_MODE" = "process" ]; then
         systemctl --user restart plasma-plasmashell.service >/dev/null 2>&1 || true
         if [ -n "$QDBUS" ]; then
             local pw=0
-            while [ "$pw" -lt 30 ]; do
+            while [ "$pw" -lt 40 ]; do
+                if has_newer_target "$expected_line"; then
+                    return 0
+                fi
                 if "$QDBUS" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; then
                     break
                 fi
-                sleep 0.2
+                sleep 0.1
                 pw=$((pw + 1))
             done
+        fi
+    else
+        if [ -d "$desktop_dir" ]; then
+            command -v plasma-apply-desktoptheme >/dev/null 2>&1 && plasma-apply-desktoptheme "$tid" >/dev/null 2>&1 || true
+        elif [ -d "/usr/share/plasma/look-and-feel/${tid}" ]; then
+            command -v plasma-apply-lookandfeel >/dev/null 2>&1 && plasma-apply-lookandfeel -a "$tid" >/dev/null 2>&1 || true
         fi
     fi
 
@@ -175,6 +183,14 @@ LAST_APPLIED=""
 while true; do
     LINE=""
     [ -f "$TARGET_FILE" ] && IFS= read -r LINE < "$TARGET_FILE" || true
+    if [ -z "$LINE" ] || [ "$LINE" = "$LAST_APPLIED" ]; then
+        break
+    fi
+
+    # Short settle window so rapid back-to-back clicks collapse before shell reload
+    sleep 0.2
+    [ -f "$TARGET_FILE" ] && IFS= read -r LINE < "$TARGET_FILE" || true
+
     CUR_THEME="${LINE%%|*}"
     CUR_WP=""
     case "$LINE" in
@@ -185,7 +201,7 @@ while true; do
         break
     fi
 
-    apply_one_theme "$CUR_THEME" "$CUR_WP"
+    apply_one_theme "$CUR_THEME" "$CUR_WP" "$LINE"
     LAST_APPLIED="$LINE"
 done
 

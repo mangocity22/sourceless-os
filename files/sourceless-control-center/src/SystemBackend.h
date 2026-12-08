@@ -446,6 +446,7 @@ private:
     void loadInputSettings();
     void refreshGpuInfoAsync();
     void scheduleStartupRefresh();
+    void dispatchPendingThemeApply();
 
     template <typename ComputeFn, typename ApplyFn>
     void runAsyncTask(const QString &taskKey, ComputeFn computeFn, ApplyFn applyFn)
@@ -611,6 +612,9 @@ private:
     bool m_visibleBellInvert = true;
 
     QTimer m_periodicTimer;
+    QTimer m_themeApplyTimer;
+    QString m_pendingThemeId;
+    QString m_pendingThemeWallpaper;
     std::atomic<bool> m_destroying{false};
     QSet<QString> m_inflightTasks;
     QThreadPool m_workerPool;
