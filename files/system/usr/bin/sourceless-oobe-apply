@@ -101,7 +101,7 @@ USER_HOME="/var/home/${USERNAME}"
 mkdir -p "${USER_HOME}/.config/Kvantum"
 cp -a /etc/skel/. "${USER_HOME}/" 2>/dev/null || true
 
-for xdg_file in kscreenlockerrc kdeglobals plasmarc kwinrc dolphinrc; do
+for xdg_file in kscreenlockerrc kdeglobals plasmarc kwinrc dolphinrc kwalletrc; do
     if [ -f "/etc/xdg/${xdg_file}" ]; then
         cp -f "/etc/xdg/${xdg_file}" "${USER_HOME}/.config/${xdg_file}"
     fi

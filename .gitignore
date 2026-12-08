@@ -3,3 +3,4 @@ cosign.private
 /Containerfile
 *.iso
 *.iso-CHECKSUM
+files/sourceless-control-center/src/generated_master_seed.h

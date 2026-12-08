@@ -34,3 +34,12 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
 });
+
+// Allow active local desktop users to manage Wi-Fi and network connections without root prompts
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+        action.id !== "org.freedesktop.NetworkManager.settings.modify.hostname" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

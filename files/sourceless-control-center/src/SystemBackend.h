@@ -536,7 +536,7 @@ private:
     QString m_connectionType = QStringLiteral("Disconnected");
     QString m_activeNetworkName = QStringLiteral("Not Connected");
     QString m_ipAddress = QStringLiteral("127.0.0.1");
-    QString m_dnsStatus = QStringLiteral("Quad9 + Cloudflare DoT (Encrypted)");
+    QString m_dnsStatus = QStringLiteral("Opportunistic DoT (Quad9 + Cloudflare)");
     QVariantList m_wifiNetworks;
 
     bool m_bluetoothEnabled = false;

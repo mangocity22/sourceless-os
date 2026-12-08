@@ -9,16 +9,25 @@ if [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
+GATE_INFO="$(/usr/bin/sourceless-unlock-verify --info 2>/dev/null || true)"
+DEV_ID="${GATE_INFO%%|*}"
+SYS_UTC="${GATE_INFO#*|}"
+[ -z "$DEV_ID" ] && DEV_ID="UNKNOWN"
+[ -z "$SYS_UTC" ] || [ "$SYS_UTC" = "$GATE_INFO" ] && SYS_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
 echo "=================================================="
 echo "         SourceLess OS // SUPPORT GATE            "
 echo "=================================================="
 echo "WARNING: Accessing this area breaks the security "
 echo "seal and voids the system warranty immediately."
+echo "--------------------------------------------------"
+echo "Device ID  : ${DEV_ID}"
+echo "System UTC : ${SYS_UTC}"
 echo "=================================================="
 echo ""
 
-# 2. Prompt technician for the per-device 1-hour authorization key and validate via root helper
-read -r -s -p "Enter Device 1-Hour Unlock Key (from Fleet Console): " USER_KEY
+# 2. Prompt technician for the per-device 1-hour key or Offline Master Key and validate via root helper
+read -r -s -p "Enter Authorization Key (Fleet 1-Hour or Offline Master Key): " USER_KEY
 echo ""
 
 printf '%s\n' "$USER_KEY" | /usr/bin/sourceless-unlock-verify
@@ -26,8 +35,8 @@ VERIFY_RC=$?
 unset USER_KEY
 
 if [ "$VERIFY_RC" -eq 2 ]; then
-    echo "[-] Device unlock secret is not yet synchronized with the Fleet Console."
-    echo "    Connect the device to the network and allow one telemetry heartbeat to complete."
+    echo "[-] Per-device Fleet key is not yet synchronized with the Fleet Console."
+    echo "    Connect to the network for one telemetry heartbeat, or enter a 12-character Offline Master Key."
     exit 2
 elif [ "$VERIFY_RC" -ne 0 ]; then
     echo "[-] Invalid Authorization Key. Access Denied."

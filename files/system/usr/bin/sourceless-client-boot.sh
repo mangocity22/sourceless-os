@@ -82,16 +82,59 @@ for user_home in /var/home/* /home/*; do
 done
 
 # 3. Hardware identification and enrollment loop
-HWID=$(cat /sys/class/dmi/id/product_uuid 2>/dev/null || cat /etc/machine-id)
-[ ! -f "$HWID_FILE" ] && echo "$HWID" > "$HWID_FILE" && chmod 600 "$HWID_FILE"
+is_valid_hwid() {
+    local val
+    val="$(printf '%s' "$1" | tr -d '\r\n[:space:]')"
+    local lower
+    lower="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"
+    [ "${#val}" -ge 16 ] || return 1
+    case "$lower" in
+        00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|03000200-0400-0500-0006-000700080009|*default*string*|*to*be*filled*|*not*settable*|*not*present*|none|unknown)
+            return 1
+            ;;
+    esac
+    return 0
+}
 
+resolve_hwid() {
+    local raw=""
+    if [ -r /sys/class/dmi/id/product_uuid ]; then
+        raw="$(tr -d '\r\n[:space:]' < /sys/class/dmi/id/product_uuid 2>/dev/null || true)"
+        if is_valid_hwid "$raw"; then
+            printf '%s' "$raw"
+            return 0
+        fi
+    fi
+    tr -d '\r\n[:space:]' < /etc/machine-id 2>/dev/null || true
+}
+
+resolve_hostname() {
+    local h=""
+    h=$(hostnamectl --static 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+    [ -z "$h" ] && h=$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+    [ -z "$h" ] && h="sourceless-node"
+    printf '%s' "$h"
+}
+
+HWID="$(resolve_hwid)"
+[ ! -f "$HWID_FILE" ] && echo "$HWID" > "$HWID_FILE"
+chmod 644 "$HWID_FILE" 2>/dev/null || true
+
+CLIENT_CSR="$CERT_DIR/client.csr"
 while [ ! -f "$CLIENT_CERT" ] || [ ! -f "$TOKEN_FILE" ]; do
-    INIT_HOST=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || echo "sourceless-node")
+    INIT_HOST="$(resolve_hostname)"
     [ ! -f "$CLIENT_KEY" ] && openssl genrsa -out "$CLIENT_KEY" 2048 2>/dev/null && chmod 600 "$CLIENT_KEY"
-    openssl req -new -key "$CLIENT_KEY" -out /tmp/client.csr -subj "/CN=$INIT_HOST/O=SourcelessNodes" 2>/dev/null
-    
-    JSON_PAYLOAD=$(python3 -c 'import json, sys; print(json.dumps({"hwid": sys.argv[1], "csr": sys.argv[2]}))' "$HWID" "$(cat /tmp/client.csr 2>/dev/null)")
-    RESPONSE=$(curl -s -m 5 -X POST -H "Content-Type: application/json" -d "$JSON_PAYLOAD" "$REGISTER_URL")
+    openssl req -new -key "$CLIENT_KEY" -out "$CLIENT_CSR" -subj "/CN=$INIT_HOST/O=SourcelessNodes" 2>/dev/null
+    chmod 600 "$CLIENT_CSR" 2>/dev/null || true
+
+    if [ ! -s "$CLIENT_CSR" ]; then
+        rm -f "$CLIENT_CSR"
+        sleep 5
+        continue
+    fi
+
+    JSON_PAYLOAD=$(python3 -c 'import json, sys; print(json.dumps({"hwid": sys.argv[1], "csr": sys.argv[2]}))' "$HWID" "$(cat "$CLIENT_CSR" 2>/dev/null)")
+    RESPONSE=$(curl -s --connect-timeout 5 -m 15 -X POST -H "Content-Type: application/json" -d "$JSON_PAYLOAD" "$REGISTER_URL")
     
     CERT_DATA=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('certificate', ''))" 2>/dev/null)
     TOKEN_DATA=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('token', ''))" 2>/dev/null)
@@ -102,17 +145,17 @@ while [ ! -f "$CLIENT_CERT" ] || [ ! -f "$TOKEN_FILE" ]; do
         UNLOCK_SECRET_DATA=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret', ''))" 2>/dev/null)
         UNLOCK_VER_DATA=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret_version', 0))" 2>/dev/null)
         persist_unlock_secret "$UNLOCK_SECRET_DATA" "$UNLOCK_VER_DATA"
-        rm -f /tmp/client.csr
+        rm -f "$CLIENT_CSR"
         break
     fi
-    rm -f /tmp/client.csr
+    rm -f "$CLIENT_CSR"
     sleep 5
 done
 
 # 4. Main Heartbeat, Audit and Remote Support Loop
 while true; do
     CLIENT_TOKEN=$(cat "$TOKEN_FILE" 2>/dev/null)
-    CURRENT_HOSTNAME=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || echo "sourceless-node")
+    CURRENT_HOSTNAME="$(resolve_hostname)"
 
     # --- INTEGRITY VERIFICATION ---
     ENROLLED_HWID=$(cat "$HWID_FILE" 2>/dev/null)
@@ -231,7 +274,7 @@ PYEOF
 )
 
     # --- TRANSMIT HEARTBEAT & FETCH COMMAND ---
-    RESPONSE=$(curl -s -m 4 -X POST "$DASHBOARD_URL" \
+    RESPONSE=$(curl -s --connect-timeout 4 -m 10 -X POST "$DASHBOARD_URL" \
         -H "Content-Type: application/json" \
         -H "X-Sourceless-Token: $CLIENT_TOKEN" \
         -d "$REPORT_JSON")

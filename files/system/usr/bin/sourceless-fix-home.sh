@@ -63,16 +63,14 @@ if grep -qw "rd.live.image" /proc/cmdline 2>/dev/null; then
         chmod +x /var/home/liveuser/Desktop/liveinst.desktop
     fi
 
-    # Prevent KWallet (ksecretd) crashes and DrKonqi popups cleanly via exit-0 stubs (never chmod 000)
+    # Prevent KWallet (ksecretd) and DrKonqi popups cleanly per-session without overwriting /usr/bin/ksecretd
     rm -f /var/home/liveuser/.config/systemd/user/plasma-plasmashell.service 2>/dev/null || true
     ln -sf /dev/null /var/home/liveuser/.config/systemd/user/drkonqi-coredump-pickup.service
     ln -sf /dev/null /var/home/liveuser/.config/systemd/user/drkonqi-coredump-launcher.socket
     ln -sf /dev/null /var/home/liveuser/.config/systemd/user/dbus-org.freedesktop.impl.portal.desktop.kwallet.service
-    for stub_bin in /usr/bin/ksecretd /usr/bin/drkonqi-coredump-gui /usr/libexec/drkonqi; do
-        if [ -f "$stub_bin" ]; then
-            printf '#!/usr/bin/bash\nexit 0\n' > "$stub_bin" 2>/dev/null || true
-            chmod 755 "$stub_bin" 2>/dev/null || true
-        fi
+    mkdir -p /var/home/liveuser/.local/share/dbus-1/services
+    for dbus_svc in org.freedesktop.secrets org.kde.kwalletd6 org.freedesktop.impl.portal.desktop.kwallet; do
+        printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/true\n' "$dbus_svc" > "/var/home/liveuser/.local/share/dbus-1/services/${dbus_svc}.service"
     done
     rm -f /etc/xdg/autostart/*drkonqi*.desktop 2>/dev/null || true
 
@@ -222,6 +220,58 @@ else
     chmod 1777 /var/tmp 2>/dev/null || true
     chown -R sddm:sddm /var/lib/sddm 2>/dev/null || true
     restorecon -RF /var/lib/sddm /var/roothome /var/tmp /var/log /etc/sddm.conf.d /etc/fstab /boot/loader 2>/dev/null || true
+
+    # Self-heal NetworkManager Wi-Fi profiles stuck on KWallet agent secrets (psk-flags=1)
+    if [ -d /etc/NetworkManager/system-connections ]; then
+        NM_REPAIRED=$(python3 - << 'PYEOF' 2>/dev/null || true
+import glob, os, re
+
+changed = 0
+for path in sorted(glob.glob("/etc/NetworkManager/system-connections/*.nmconnection")):
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            lines = fh.readlines()
+    except OSError:
+        continue
+
+    has_agent_psk = any(re.match(r"^\s*psk-flags\s*=\s*1\s*$", ln) for ln in lines)
+    if not has_agent_psk:
+        continue
+
+    has_psk_secret = any(re.match(r"^\s*psk\s*=\s*\S+", ln) for ln in lines)
+    if has_psk_secret:
+        new_lines = []
+        for ln in lines:
+            if re.match(r"^\s*psk-flags\s*=\s*1\s*$", ln):
+                new_lines.append("psk-flags=0\n")
+            elif re.match(r"^\s*permissions\s*=\s*user:", ln):
+                new_lines.append("permissions=\n")
+            else:
+                new_lines.append(ln)
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.writelines(new_lines)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        changed += 1
+    else:
+        try:
+            os.unlink(path)
+            changed += 1
+        except OSError:
+            pass
+
+print(changed)
+PYEOF
+)
+        if [ "${NM_REPAIRED:-0}" -gt 0 ] 2>/dev/null; then
+            restorecon -RF /etc/NetworkManager/system-connections 2>/dev/null || true
+            if systemctl is-active --quiet NetworkManager.service 2>/dev/null; then
+                nmcli connection reload >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
 fi
 
 # 2. First-Boot Windows-style OOBE check (when .oobe_completed marker is absent)
@@ -262,6 +312,10 @@ if [ ! -f /etc/sourceless/.oobe_completed ]; then
         ln -sf /dev/null "${OOBE_HOME}/.config/systemd/user/drkonqi-coredump-pickup.service"
         ln -sf /dev/null "${OOBE_HOME}/.config/systemd/user/drkonqi-coredump-launcher.socket"
         ln -sf /dev/null "${OOBE_HOME}/.config/systemd/user/dbus-org.freedesktop.impl.portal.desktop.kwallet.service"
+        mkdir -p "${OOBE_HOME}/.local/share/dbus-1/services"
+        for dbus_svc in org.freedesktop.secrets org.kde.kwalletd6 org.freedesktop.impl.portal.desktop.kwallet; do
+            printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/true\n' "$dbus_svc" > "${OOBE_HOME}/.local/share/dbus-1/services/${dbus_svc}.service"
+        done
 
         cat << 'EOF' > "${OOBE_HOME}/.config/autostart/sourceless-oobe.desktop"
 [Desktop Entry]
@@ -334,6 +388,14 @@ for USER_HOME in /var/home/*; do
             kwriteconfig6 --file "${USER_HOME}/.config/kscreenlockerrc" --group Greeter --key WallpaperPlugin "org.kde.image" 2>/dev/null || true
             kwriteconfig6 --file "${USER_HOME}/.config/kscreenlockerrc" --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "/usr/share/wallpapers/SourceLess/contents/images_dark/3840x2160.jpg" 2>/dev/null || true
             kwriteconfig6 --file "${USER_HOME}/.config/kscreenlockerrc" --group Greeter --group Wallpaper --group org.kde.image --group General --key PreviewImage "/usr/share/wallpapers/SourceLess/contents/images_dark/3840x2160.jpg" 2>/dev/null || true
+        fi
+    fi
+
+    # Sync Plasma 6 KWallet/KSecretD disable settings so Wi-Fi credentials use NetworkManager system storage
+    if [ -f /etc/xdg/kwalletrc ]; then
+        mkdir -p "${USER_HOME}/.config"
+        if [ ! -f "${USER_HOME}/.config/kwalletrc" ] || ! grep -q '^\[KSecretD\]' "${USER_HOME}/.config/kwalletrc" 2>/dev/null; then
+            cp -f /etc/xdg/kwalletrc "${USER_HOME}/.config/kwalletrc"
         fi
     fi
 

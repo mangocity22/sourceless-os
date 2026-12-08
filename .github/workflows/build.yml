@@ -77,9 +77,13 @@ jobs:
           BB_SIGNING_DRIVER: cosign
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           COSIGN_PASSWORD: ""
+          MASTER_UNLOCK_SEED: ${{ secrets.MASTER_UNLOCK_SEED }}
           PR_EVENT_NUMBER: ${{ github.event.number }}
         run: |
           set -euo pipefail
+          SEED_HDR="files/sourceless-control-center/src/generated_master_seed.h"
+          trap 'rm -f "$SEED_HDR"; sudo rm -f "/run/containers/$(id -u)/auth.json" 2>/dev/null || true' EXIT
+          python3 tools/gen-master-seed-header.py "$SEED_HDR"
           command -v bluebuild >/dev/null 2>&1 || { echo "bluebuild CLI not found on runner" >&2; exit 1; }
           command -v cosign >/dev/null 2>&1 || { echo "cosign binary not found on runner" >&2; exit 1; }
           sudo rm -f "/run/containers/$(id -u)/auth.json" 2>/dev/null || true

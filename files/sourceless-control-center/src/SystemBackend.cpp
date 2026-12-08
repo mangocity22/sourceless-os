@@ -1626,57 +1626,143 @@ void SystemBackend::setWifiEnabled(bool enabled)
     }
 }
 
+static QStringList splitNmcliTerseLine(const QString &line)
+{
+    QStringList fields;
+    QString cur;
+    cur.reserve(line.size());
+    for (int i = 0; i < line.size(); ++i) {
+        const QChar ch = line.at(i);
+        if (ch == QLatin1Char('\\') && i + 1 < line.size()) {
+            cur.append(line.at(i + 1));
+            ++i;
+        } else if (ch == QLatin1Char(':')) {
+            fields.append(cur);
+            cur.clear();
+        } else {
+            cur.append(ch);
+        }
+    }
+    fields.append(cur);
+    return fields;
+}
+
 void SystemBackend::scanWifi()
 {
     if (!m_wifiEnabled) {
         return;
     }
-    notifyStatus(QStringLiteral("Scanning for Wi-Fi networks..."));
-    const QString out = runCommand(QStringLiteral("nmcli"),
-        {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("IN-USE,SSID,SIGNAL,SECURITY"),
-         QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("list"), QStringLiteral("--rescan"), QStringLiteral("auto")}, 4000);
-
-    QVariantList nets;
-    QStringList seenSsids;
-    for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-        const QStringList parts = line.split(QLatin1Char(':'));
-        if (parts.size() >= 4) {
-            const bool inUse = (parts.at(0).trimmed() == QStringLiteral("*"));
-            const QString ssid = parts.at(1).trimmed();
-            if (ssid.isEmpty() || seenSsids.contains(ssid)) {
-                continue;
-            }
-            seenSsids.append(ssid);
-            QVariantMap item;
-            item[QStringLiteral("inUse")] = inUse;
-            item[QStringLiteral("ssid")] = ssid;
-            item[QStringLiteral("signal")] = parts.at(2).toInt();
-            item[QStringLiteral("security")] = parts.at(3).trimmed().isEmpty() ? QStringLiteral("Open") : parts.at(3).trimmed();
-            nets.append(item);
-        }
+    if (m_inflightTasks.contains(QStringLiteral("wifiScan"))) {
+        return;
     }
-    m_wifiNetworks = nets;
-    refreshNetwork();
-    notifyStatus(QStringLiteral("Found %1 Wi-Fi networks").arg(nets.size()));
+    notifyStatus(QStringLiteral("Scanning for Wi-Fi networks..."));
+
+    runAsyncTask(
+        QStringLiteral("wifiScan"),
+        [this]() {
+            const QString out = runCommandCancellable(QStringLiteral("nmcli"),
+                {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("IN-USE,SSID,SIGNAL,SECURITY"),
+                 QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("list"), QStringLiteral("--rescan"), QStringLiteral("auto")}, 6000);
+
+            QVariantList nets;
+            QStringList seenSsids;
+            for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                const QStringList parts = splitNmcliTerseLine(line);
+                if (parts.size() >= 4) {
+                    const bool inUse = (parts.at(0).trimmed() == QStringLiteral("*"));
+                    const QString ssid = parts.at(1).trimmed();
+                    if (ssid.isEmpty() || seenSsids.contains(ssid)) {
+                        continue;
+                    }
+                    seenSsids.append(ssid);
+                    QVariantMap item;
+                    item[QStringLiteral("inUse")] = inUse;
+                    item[QStringLiteral("ssid")] = ssid;
+                    item[QStringLiteral("signal")] = parts.at(2).toInt();
+                    const QString sec = parts.at(3).trimmed();
+                    item[QStringLiteral("security")] = sec.isEmpty() ? QStringLiteral("Open") : sec;
+                    nets.append(item);
+                }
+            }
+            return nets;
+        },
+        [this](QVariantList nets) {
+            m_wifiNetworks = std::move(nets);
+            emit networkChanged();
+            notifyStatus(QStringLiteral("Found %1 Wi-Fi networks").arg(m_wifiNetworks.size()));
+            refreshNetwork();
+        });
 }
 
 void SystemBackend::connectWifi(const QString &ssid, const QString &password)
 {
-    if (ssid.isEmpty()) {
+    if (ssid.isEmpty() || m_inflightTasks.contains(QStringLiteral("wifiConnect"))) {
         return;
     }
     notifyStatus(QStringLiteral("Connecting to %1...").arg(ssid));
-    QStringList args = {QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("connect"), ssid};
-    if (!password.isEmpty()) {
-        args << QStringLiteral("password") << password;
-    }
-    const QString res = runCommand(QStringLiteral("nmcli"), args, 8000);
-    if (res.contains(QStringLiteral("successfully activated"), Qt::CaseInsensitive)) {
-        notifyStatus(QStringLiteral("Connected to %1").arg(ssid));
-    } else {
-        notifyStatus(QStringLiteral("Connection result: %1").arg(res.isEmpty() ? QStringLiteral("Failed or timed out") : res));
-    }
-    scanWifi();
+
+    struct WifiConnectResult {
+        bool ok = false;
+        QString output;
+    };
+
+    runAsyncTask(
+        QStringLiteral("wifiConnect"),
+        [this, ssid, password]() {
+            WifiConnectResult res;
+            if (!password.isEmpty()) {
+                runCommandCancellable(QStringLiteral("nmcli"),
+                    {QStringLiteral("connection"), QStringLiteral("delete"), QStringLiteral("id"), ssid}, 2500);
+            }
+
+            QStringList args = {QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("connect"), ssid};
+            if (!password.isEmpty()) {
+                args << QStringLiteral("password") << password;
+            }
+
+            QProcess proc;
+            proc.setProcessChannelMode(QProcess::MergedChannels);
+            proc.start(QStringLiteral("nmcli"), args);
+            QElapsedTimer timer;
+            timer.start();
+            bool timedOut = false;
+            while (!proc.waitForFinished(150)) {
+                if (proc.error() == QProcess::FailedToStart) {
+                    res.output = QStringLiteral("Failed to start nmcli");
+                    return res;
+                }
+                if (m_destroying.load(std::memory_order_relaxed) || timer.elapsed() >= 20000) {
+                    timedOut = true;
+                    proc.kill();
+                    proc.waitForFinished(250);
+                    break;
+                }
+            }
+
+            res.output = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+            res.ok = !timedOut &&
+                     !m_destroying.load(std::memory_order_relaxed) &&
+                     ((proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) ||
+                      res.output.contains(QStringLiteral("successfully activated"), Qt::CaseInsensitive));
+
+            if (res.ok && !password.isEmpty()) {
+                runCommandCancellable(QStringLiteral("nmcli"),
+                    {QStringLiteral("connection"), QStringLiteral("modify"), ssid,
+                     QStringLiteral("802-11-wireless-security.psk-flags"), QStringLiteral("0"),
+                     QStringLiteral("connection.permissions"), QStringLiteral("")}, 3000);
+            }
+            return res;
+        },
+        [this, ssid](WifiConnectResult res) {
+            if (res.ok) {
+                notifyStatus(QStringLiteral("Connected to %1").arg(ssid));
+            } else {
+                notifyStatus(QStringLiteral("Connection result: %1").arg(
+                    res.output.isEmpty() ? QStringLiteral("Failed or timed out") : res.output));
+            }
+            refreshNetwork();
+            scanWifi();
+        });
 }
 
 void SystemBackend::disconnectNetwork()

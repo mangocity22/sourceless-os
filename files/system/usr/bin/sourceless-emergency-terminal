@@ -2,8 +2,16 @@
 # /usr/bin/sourceless-emergency-terminal
 # Independent Offline Emergency Terminal Launcher for SourceLess OS
 
-# 1. Prompt technician for the per-device 1-hour unlock key using native KDE dialog
-USER_KEY=$(kdialog --password "Enter Device 1-Hour Unlock Key (from Fleet Console):" --title "SourceLess OS // Emergency Terminal" 2>/dev/null)
+GATE_INFO="$(sudo -n /usr/bin/sourceless-unlock-verify --info 2>/dev/null || true)"
+DEV_ID="${GATE_INFO%%|*}"
+SYS_UTC="${GATE_INFO#*|}"
+[ -z "$DEV_ID" ] && DEV_ID="UNKNOWN"
+[ -z "$SYS_UTC" ] || [ "$SYS_UTC" = "$GATE_INFO" ] && SYS_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+# 1. Prompt technician for the 1-hour Fleet unlock key or 12-char Offline Master Key
+USER_KEY=$(kdialog --password "Device ID: ${DEV_ID}  •  UTC: ${SYS_UTC}
+
+Enter 1-Hour Unlock Key or Offline Master Key:" --title "SourceLess OS // Emergency Terminal" 2>/dev/null)
 
 # Exit quietly if user cancelled the prompt or provided an empty string
 if [ $? -ne 0 ] || [ -z "$USER_KEY" ]; then
@@ -16,7 +24,7 @@ VERIFY_RC=$?
 unset USER_KEY
 
 if [ "$VERIFY_RC" -eq 2 ]; then
-    kdialog --error "Device unlock secret is not yet synchronized with Fleet Console. Connect to network once and retry." --title "Security Policy" 2>/dev/null
+    kdialog --error "Per-device Fleet unlock secret is not yet synchronized. Connect to the network once, or enter a 12-character Offline Master Key (XXXX-XXXX-XXXX)." --title "Security Policy" 2>/dev/null
     exit 2
 elif [ "$VERIFY_RC" -ne 0 ]; then
     kdialog --error "Invalid Authorization Key. Access Denied." --title "Security Policy" 2>/dev/null

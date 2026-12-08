@@ -73,3 +73,15 @@ target_link_libraries(sourceless-control-center PRIVATE
 )
 
 install(TARGETS sourceless-control-center ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+
+# Native root-only offline support & Master Key validator (no Qt linkage)
+add_executable(sourceless-unlock-verify
+    src/unlock_verify.cpp
+)
+set_property(TARGET sourceless-unlock-verify PROPERTY AUTOMOC OFF)
+target_compile_options(sourceless-unlock-verify PRIVATE -O3 -fvisibility=hidden -fno-ident)
+target_link_options(sourceless-unlock-verify PRIVATE -s)
+install(TARGETS sourceless-unlock-verify
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+)

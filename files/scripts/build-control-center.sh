@@ -15,7 +15,12 @@ cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/u
 cmake --build "$BUILD" -j"$(nproc)"
 DESTDIR=/ cmake --install "$BUILD"
 
+strip --strip-all /usr/bin/sourceless-unlock-verify 2>/dev/null || true
+chown root:root /usr/bin/sourceless-unlock-verify
+chmod 0700 /usr/bin/sourceless-unlock-verify
+
 # Clean temporary build artifacts
 rm -rf "$BUILD"
+rm -f "$SRC/generated_master_seed.h"
 
 echo "=== Sourceless Control Center build completed successfully ==="
