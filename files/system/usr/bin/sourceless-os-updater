@@ -19,7 +19,7 @@ STAGING_TMP="${CACHE_DIR}/staged-rootfs.tmp"
 LOCK_FILE="/run/sourceless-os-updater.lock"
 PID_FILE="/run/sourceless-os-updater.pid"
 LOCAL_CACHE_TAG="localhost/sourceless-os-installed:current"
-MIN_CACHE_FREE_KB=$((8 * 1024 * 1024))
+MIN_CACHE_FREE_KB=$((15 * 1024 * 1024))
 CURRENT_STATE_STATUS=""
 UPDATER_PID="$$"
 export UPDATER_PID
@@ -258,6 +258,36 @@ PYEOF
     fi
     rm -rf "$oci_dir"
     return 0
+}
+
+prune_podman_storage() {
+    local keep_ref="${1:-}"
+    local force_keep="${2:-0}"
+    command -v podman >/dev/null 2>&1 || return 0
+    podman container prune -f >/dev/null 2>&1 || true
+
+    local cache_fs="/var/lib/containers"
+    [ -d "$cache_fs" ] || cache_fs="/"
+    local avail_kb
+    avail_kb="$(df -Pk "$cache_fs" 2>/dev/null | awk 'NR==2 {print $4}')"
+
+    if [ -n "$keep_ref" ] && podman image exists "$keep_ref" >/dev/null 2>&1 && { [ "$force_keep" = "1" ] || [ "${avail_kb:-0}" -ge "$MIN_CACHE_FREE_KB" ]; }; then
+        local keep_id
+        keep_id="$(podman image inspect --format '{{.Id}}' "$keep_ref" 2>/dev/null || true)"
+        if [ "$force_keep" != "1" ]; then
+            podman tag "$keep_ref" "$LOCAL_CACHE_TAG" >/dev/null 2>&1 || true
+        fi
+        local img_id
+        for img_id in $(podman images --no-trunc -q 2>/dev/null | sort -u); do
+            if [ -n "$keep_id" ] && [ "$img_id" != "$keep_id" ]; then
+                podman rmi -f "$img_id" >/dev/null 2>&1 || true
+            fi
+        done
+        podman image prune -f >/dev/null 2>&1 || true
+    else
+        podman rmi -a -f >/dev/null 2>&1 || true
+        podman system prune -a -f >/dev/null 2>&1 || true
+    fi
 }
 
 cmd_check_and_stage() {
@@ -510,16 +540,17 @@ cmd_apply_on_shutdown() {
     [ -f "$INSTALLED_FILE" ] && prev_digest="$(tr -d '\r\n' < "$INSTALLED_FILE" 2>/dev/null || true)"
     local created_snap=""
 
-    # Create Btrfs pre-update rollback snapshot and retain at most 2 previous snapshots
+    # Reclaim prior Podman images and stale rollback snapshots BEFORE creating this update's single rollback snapshot
+    prune_podman_storage "${UPDATE_REPO}@${pending_digest}" 1
     if command -v btrfs >/dev/null 2>&1 && findmnt -n -o FSTYPE / 2>/dev/null | grep -qw btrfs; then
         mkdir -p /.snapshots
+        ls -1dt /.snapshots/pre-update-* 2>/dev/null | while read -r old_snap; do
+            [ -d "$old_snap" ] && btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
+        done
         local snap_name="pre-update-$(date -u +%Y%m%d-%H%M%S)"
         if btrfs subvolume snapshot -r / "/.snapshots/${snap_name}" >/dev/null 2>&1; then
             created_snap="$snap_name"
         fi
-        ls -1dt /.snapshots/pre-update-* 2>/dev/null | tail -n +3 | while read -r old_snap; do
-            btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
-        done
     fi
 
     [ -x /usr/bin/rsync ] || exit 1
@@ -589,19 +620,9 @@ cmd_apply_on_shutdown() {
     if command -v podman >/dev/null 2>&1; then
         [ "$mounted_podman" -eq 1 ] && podman image unmount "${UPDATE_REPO}@${pending_digest}" >/dev/null 2>&1 || true
         podman image unmount --all >/dev/null 2>&1 || true
-        local cache_fs="/var/lib/containers"
-        [ -d "$cache_fs" ] || cache_fs="/"
-        local avail_kb
-        avail_kb="$(df -Pk "$cache_fs" 2>/dev/null | awk 'NR==2 {print $4}')"
-        if [ "${avail_kb:-0}" -ge "$MIN_CACHE_FREE_KB" ] && podman image exists "${UPDATE_REPO}@${pending_digest}" >/dev/null 2>&1; then
-            # Keep current installed image tagged so Podman reuses shared OCI base layers on future incremental updates
-            podman tag "${UPDATE_REPO}@${pending_digest}" "$LOCAL_CACHE_TAG" >/dev/null 2>&1 || true
-            podman image prune -f >/dev/null 2>&1 || true
-        else
-            podman rmi -f "$LOCAL_CACHE_TAG" >/dev/null 2>&1 || true
-            podman image prune -f >/dev/null 2>&1 || true
-        fi
+        prune_podman_storage "${UPDATE_REPO}@${pending_digest}" 0
     fi
+    journalctl --vacuum-size=200M >/dev/null 2>&1 || true
 
     local new_ver
     new_ver="$(get_version)"

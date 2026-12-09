@@ -28,16 +28,77 @@ else
     BOOT_PREFIX="/boot"
 fi
 
-# Populate missing kernels/initramfs from /usr/lib/modules into /boot
+# Populate current kernels/initramfs from /usr/lib/modules into /boot and track installed kvers
+INSTALLED_KVERS=" "
 for kver_dir in /usr/lib/modules/*; do
     [ -d "$kver_dir" ] && [ -f "$kver_dir/vmlinuz" ] || continue
     kver="$(basename "$kver_dir")"
+    INSTALLED_KVERS="${INSTALLED_KVERS}${kver} "
     mkdir -p /boot
-    [ -f "/boot/vmlinuz-${kver}" ] || cp -f "$kver_dir/vmlinuz" "/boot/vmlinuz-${kver}" || true
-    if [ ! -f "/boot/initramfs-${kver}.img" ] && [ -f "$kver_dir/initramfs.img" ]; then
+    cp -f "$kver_dir/vmlinuz" "/boot/vmlinuz-${kver}" || true
+    if [ -f "$kver_dir/initramfs.img" ]; then
         cp -f "$kver_dir/initramfs.img" "/boot/initramfs-${kver}.img" || true
     fi
 done
+
+# Prune stale kernels and obsolete BLS entries no longer under /usr/lib/modules
+if [ -n "$(echo "$INSTALLED_KVERS" | tr -d ' ')" ]; then
+    for boot_file in /boot/vmlinuz-*; do
+        [ -e "$boot_file" ] || continue
+        k="${boot_file##*/vmlinuz-}"
+        case "$INSTALLED_KVERS" in
+            *" ${k} "*) ;;
+            *) rm -f "$boot_file" || true ;;
+        esac
+    done
+    for boot_file in /boot/initramfs-*.img; do
+        [ -e "$boot_file" ] || continue
+        k="${boot_file##*/initramfs-}"
+        k="${k%.img}"
+        case "$INSTALLED_KVERS" in
+            *" ${k} "*) ;;
+            *) rm -f "$boot_file" || true ;;
+        esac
+    done
+    for boot_file in /boot/System.map-*; do
+        [ -e "$boot_file" ] || continue
+        k="${boot_file##*/System.map-}"
+        case "$INSTALLED_KVERS" in
+            *" ${k} "*) ;;
+            *) rm -f "$boot_file" || true ;;
+        esac
+    done
+    for boot_file in /boot/config-*; do
+        [ -e "$boot_file" ] || continue
+        k="${boot_file##*/config-}"
+        case "$INSTALLED_KVERS" in
+            *" ${k} "*) ;;
+            *) rm -f "$boot_file" || true ;;
+        esac
+    done
+    for boot_file in /boot/symvers-*; do
+        [ -e "$boot_file" ] || continue
+        k="${boot_file##*/symvers-}"
+        k="${k%.gz}"
+        k="${k%.xz}"
+        case "$INSTALLED_KVERS" in
+            *" ${k} "*) ;;
+            *) rm -f "$boot_file" || true ;;
+        esac
+    done
+    for bls_conf in /boot/loader/entries/*.conf; do
+        [ -e "$bls_conf" ] || continue
+        bls_name="${bls_conf##*/}"
+        keep_bls=0
+        for ikver in $INSTALLED_KVERS; do
+            if [ "$bls_name" = "sourceless-${ikver}.conf" ]; then
+                keep_bls=1
+                break
+            fi
+        done
+        [ "$keep_bls" -eq 1 ] || rm -f "$bls_conf" || true
+    done
+fi
 
 CMDLINE_OPTS="root=${ROOT_SPEC} ${ROOTFLAGS} ro lockdown=integrity rhgb quiet"
 CMDLINE_OPTS=$(echo "$CMDLINE_OPTS" | awk '{$1=$1; print}')

@@ -66,6 +66,13 @@ if [ "${ATTEMPTS:-1}" -le "${MAX_ATTEMPTS:-2}" ]; then
     for _ in $(seq 1 30); do
         if check_core_services; then
             rm -f "$VERIFY_FILE"
+            if command -v btrfs >/dev/null 2>&1; then
+                for old_snap in /.snapshots/pre-update-*; do
+                    [ -d "$old_snap" ] && btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
+                done
+            fi
+            rm -rf /var/cache/sourceless-update/oci-blobs /var/cache/sourceless-update/staged-rootfs.tmp 2>/dev/null || true
+            journalctl --vacuum-size=200M >/dev/null 2>&1 || true
             if [ -f "$BLOCKED_FILE" ]; then
                 cur_blocked="$(tr -d '\r\n' < "$BLOCKED_FILE" 2>/dev/null || true)"
                 [ -n "$NEW_DIGEST" ] && [ "$cur_blocked" != "$NEW_DIGEST" ] && rm -f "$BLOCKED_FILE" || true

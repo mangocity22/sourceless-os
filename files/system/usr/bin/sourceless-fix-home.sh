@@ -272,6 +272,15 @@ PYEOF
             fi
         fi
     fi
+
+    # Reclaim orphaned pre-update Btrfs snapshots when no update or boot verification is pending
+    if [ ! -f /var/lib/sourceless-update/pending_verify.json ] && [ ! -f /var/lib/sourceless-update/pending ]; then
+        if command -v btrfs >/dev/null 2>&1; then
+            for old_snap in /.snapshots/pre-update-*; do
+                [ -d "$old_snap" ] && btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
+            done
+        fi
+    fi
 fi
 
 # 2. First-Boot Windows-style OOBE check (when .oobe_completed marker is absent)
