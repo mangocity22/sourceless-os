@@ -17,6 +17,16 @@ PlasmoidItem {
         Kirigami.Theme.backgroundColor.b * 0.114
     ) > 0.55
 
+    property date currentDate: new Date()
+
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.currentDate = new Date()
+    }
+
     // Compact taskbar representation (theme-adaptive time and date inside hover spring pill)
     compactRepresentation: Item {
         id: compactRoot
@@ -43,19 +53,6 @@ PlasmoidItem {
             }
         }
 
-        Timer {
-            interval: 1000
-            running: true
-            repeat: true
-            triggeredOnStart: true
-            onTriggered: {
-                var d = new Date();
-                timeLabel.text = Qt.formatTime(d, "hh:mm");
-                dateLabel.text = Qt.formatDate(d, "dd.MM.yyyy");
-                fullDateLabel.text = Qt.formatDate(d, "dddd, dd MMMM yyyy");
-            }
-        }
-
         ColumnLayout {
             id: timeColumn
             anchors.centerIn: parent
@@ -63,7 +60,7 @@ PlasmoidItem {
 
             Text {
                 id: timeLabel
-                text: Qt.formatTime(new Date(), "hh:mm")
+                text: Qt.formatTime(root.currentDate, "hh:mm")
                 color: root.isLightPanel ? "#334155" : Kirigami.Theme.textColor
                 font.pixelSize: root.isLightPanel ? 13 : 14
                 font.weight: Font.DemiBold
@@ -73,7 +70,7 @@ PlasmoidItem {
 
             Text {
                 id: dateLabel
-                text: Qt.formatDate(new Date(), "dd.MM.yyyy")
+                text: Qt.formatDate(root.currentDate, "dd.MM.yyyy")
                 color: root.isLightPanel ? "#64748B" : Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.72)
                 font.pixelSize: 11
                 font.weight: Font.Medium
@@ -113,7 +110,7 @@ PlasmoidItem {
                 Text {
                     id: fullDateLabel
                     anchors.centerIn: parent
-                    text: Qt.formatDate(new Date(), "dddd, dd MMMM yyyy")
+                    text: Qt.formatDate(root.currentDate, "dddd, dd MMMM yyyy")
                     color: root.isLightPanel ? "#334155" : Kirigami.Theme.textColor
                     font.pixelSize: 13
                     font.weight: Font.DemiBold

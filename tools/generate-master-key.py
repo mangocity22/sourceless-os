@@ -79,13 +79,20 @@ def main() -> int:
         default="",
         help="Optional target UTC timestamp (e.g. '2026-12-08 12:35' or '2026-12-08-12'). Defaults to now.",
     )
+    parser.add_argument(
+        "--seed-stdin",
+        action="store_true",
+        help="Read MASTER_UNLOCK_SEED from stdin (useful for scripted pipelines or GUI wrappers).",
+    )
     args = parser.parse_args()
 
     if args.generate_seed:
         new_seed = secrets.token_urlsafe(32)
+        fp = hashlib.sha256(new_seed.encode("utf-8")).hexdigest()[:6].upper()
         print("New MASTER_UNLOCK_SEED (store privately — never commit to git):")
         print("")
         print(f"  {new_seed}")
+        print(f"  Fingerprint: len={len(new_seed)}, sha256[:6]={fp}")
         print("")
         print("Next steps:")
         print("  1. GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret")
@@ -94,9 +101,17 @@ def main() -> int:
         print("  2. Keep a private copy (password manager / env var MASTER_UNLOCK_SEED) to run this script.")
         return 0
 
-    seed = (os.environ.get("MASTER_UNLOCK_SEED") or os.environ.get("SOURCELESS_MASTER_SEED") or "").strip()
+    if args.seed_stdin:
+        seed = sys.stdin.read().strip()
+    else:
+        seed = (os.environ.get("MASTER_UNLOCK_SEED") or os.environ.get("SOURCELESS_MASTER_SEED") or "").strip()
     if not seed:
-        seed = getpass.getpass("Enter MASTER_UNLOCK_SEED: ").strip()
+        try:
+            seed = getpass.getpass("Enter MASTER_UNLOCK_SEED: ").strip()
+        except Exception:
+            seed = ""
+        if not seed and sys.stdin and sys.stdin.isatty():
+            seed = input("Paste MASTER_UNLOCK_SEED (visible fallback): ").strip()
     if len(seed) < 12:
         sys.stderr.write("ERROR: MASTER_UNLOCK_SEED must be at least 12 characters.\n")
         return 1
@@ -111,7 +126,9 @@ def main() -> int:
     valid_from = (target_utc - timedelta(hours=1)).strftime("%Y-%m-%d %H:00 UTC")
     valid_to = (target_utc + timedelta(hours=1)).strftime("%Y-%m-%d %H:59 UTC")
     global_key = format_key_12(seed, f"MASTER:{bucket}")
+    seed_fp = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:6].upper()
 
+    print(f"Seed Fingerprint        : len={len(seed)}, sha256[:6]={seed_fp}")
     print(f"Target Bucket (UTC)     : {bucket} (accepted window: {valid_from} .. {valid_to})")
     print(f"Global Master Key       : {global_key}")
 
@@ -129,3 +146,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

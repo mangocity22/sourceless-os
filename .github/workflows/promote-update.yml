@@ -26,14 +26,20 @@ jobs:
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           COSIGN_PASSWORD: ""
+          SOURCE_TAG: ${{ github.event.inputs.source_tag }}
         run: |
           REGISTRY_HOST="updates.srcdev.site"
           IMAGE_REPO="updates.srcdev.site/sourceless/sourceless-os"
-          SOURCE_TAG="${{ github.event.inputs.source_tag }}"
+          if [[ ! "${SOURCE_TAG}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "ERROR: Invalid source_tag '${SOURCE_TAG}'" >&2
+            exit 1
+          fi
           SRC_REF="${IMAGE_REPO}:${SOURCE_TAG}"
           STABLE_REF="${IMAGE_REPO}:stable"
           AUTH_FILE="${RUNNER_TEMP}/skopeo-auth.json"
-          trap 'rm -f "$AUTH_FILE"' EXIT
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP}/cosign-auth.XXXXXX")"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$AUTH_FILE" "$DOCKER_CONFIG"' EXIT
 
           printf '%s' "$REGISTRY_PASSWORD" | skopeo login --authfile "$AUTH_FILE" "$REGISTRY_HOST" -u "$REGISTRY_USER" --password-stdin
           skopeo copy --authfile "$AUTH_FILE" --all "docker://${SRC_REF}" "docker://${STABLE_REF}"
@@ -45,3 +51,4 @@ jobs:
             printf '%s' "$REGISTRY_PASSWORD" | cosign login "$REGISTRY_HOST" -u "$REGISTRY_USER" --password-stdin
             cosign sign --yes --key env://COSIGN_PRIVATE_KEY "${IMAGE_REPO}@${STABLE_DIGEST}"
           fi
+

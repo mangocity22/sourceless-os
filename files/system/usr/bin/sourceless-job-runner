@@ -273,6 +273,13 @@ def build_playbook_steps(playbook_id, params):
             ("Restart NetworkManager", ["systemctl", "restart", "NetworkManager.service"]),
             ("Link Summary", ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]),
         ], None
+    if playbook_id == "wifi_diag":
+        return [
+            ("Network Devices", ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]),
+            ("RFKill Switches", ["rfkill", "list"]),
+            ("NM Polkit Permissions", ["nmcli", "general", "permissions"]),
+            ("Wireless Kernel Logs", ["sh", "-c", "dmesg -T 2>/dev/null | grep -iE 'iwlwifi|wl|ath|rtw|rtl|mt79|brcm|80211|wlan|firmware' | tail -n 50"]),
+        ], None
 
     if playbook_id == "audio_restart":
         prefix, err = _user_session_prefix()
@@ -325,6 +332,13 @@ def build_playbook_steps(playbook_id, params):
             ("PCI Devices", ["lspci"]),
             ("Recent USB Kernel Events", ["sh", "-c", "dmesg -T 2>/dev/null | grep -iE 'usb|hid|printer|lp|xhci' | tail -n 40"]),
         ], None
+    if playbook_id == "disk_cleanup":
+        return [
+            ("Filesystem Usage", ["df", "-h", "/", "/var", "/boot", "/boot/efi"]),
+            ("OSTree Deployments", ["rpm-ostree", "status"]),
+            ("Vacuum Journal (>7d / >200M)", ["journalctl", "--vacuum-time=7d", "--vacuum-size=200M"]),
+            ("Post-Cleanup Usage", ["df", "-h", "/", "/var", "/boot"]),
+        ], None
 
     return None, f"Unsupported playbook '{playbook_id}'."
 
@@ -348,6 +362,8 @@ SUPPORTED_PLAYBOOKS = frozenset(
         "sys_logs",
         "updater_diag",
         "hw_usb_pci",
+        "wifi_diag",
+        "disk_cleanup",
     }
 )
 

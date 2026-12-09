@@ -49,7 +49,7 @@ jobs:
           AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
           VARTMP_AVAIL_GB=$(df -BG --output=avail /var/tmp | tail -1 | tr -dc '0-9')
           echo "Usage: ${DISK_PCT}% | Free /: ${AVAIL_GB}G | Free /var/tmp: ${VARTMP_AVAIL_GB}G"
-          if [ "${DISK_PCT:-0}" -gt 65 ] || [ "${AVAIL_GB:-0}" -lt 20 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 20 ]; then
+          if [ "${DISK_PCT:-0}" -gt 85 ] || [ "${AVAIL_GB:-0}" -lt 20 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 20 ]; then
             echo "Insufficient free disk space; pruning rootless and root container storage..."
             podman system prune --all --force 2>/dev/null || true
             buildah rmi --all --force 2>/dev/null || true
@@ -130,7 +130,7 @@ jobs:
           AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
           VARTMP_AVAIL_GB=$(df -BG --output=avail /var/tmp | tail -1 | tr -dc '0-9')
           echo "Root filesystem usage: ${DISK_PCT}% | Free /: ${AVAIL_GB}G | Free /var/tmp: ${VARTMP_AVAIL_GB}G"
-          if [ "${DISK_PCT:-0}" -gt 70 ] || [ "${AVAIL_GB:-0}" -lt 18 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 18 ]; then
+          if [ "${DISK_PCT:-0}" -gt 88 ] || [ "${AVAIL_GB:-0}" -lt 18 ] || [ "${VARTMP_AVAIL_GB:-0}" -lt 18 ]; then
             echo "Disk space threshold exceeded; pruning rootless and root Podman/Buildah storage..."
             podman system prune --all --force 2>/dev/null || true
             buildah rmi --all --force 2>/dev/null || true

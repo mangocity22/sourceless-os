@@ -39,7 +39,7 @@ Item {
     readonly property color bgColor: Kirigami.Theme.backgroundColor
     readonly property color highlightColor: Kirigami.Theme.highlightColor
     readonly property color highlightedTextColor: Kirigami.Theme.highlightedTextColor
-    readonly property bool isTop: plasmoid.location == PlasmaCore.Types.TopEdge & plasmoid.configuration.launcherPosition != 2 & !plasmoid.configuration.floating
+    readonly property bool isTop: plasmoid.location == PlasmaCore.Types.TopEdge && plasmoid.configuration.launcherPosition != 2 && !plasmoid.configuration.floating
 
     readonly property color glowColor1: Kirigami.Theme.highlightColor
     readonly property color glowColor2: Qt.darker(Kirigami.Theme.highlightColor, 1.25)
@@ -47,7 +47,7 @@ Item {
     property bool showAllApps: false
 
     property bool isDarkTheme: ColorType.isDark(bgColor)
-    property color contrastBgColor: isDarkTheme ? Qt.rgba(255, 255, 255, 0.15) : Qt.rgba(255, 255, 255, 0.25)
+    property color contrastBgColor: isDarkTheme ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0.06, 0.09, 0.16, 0.08)
 
     property int pinnedModel: plasmoid.configuration.pinnedModel
 

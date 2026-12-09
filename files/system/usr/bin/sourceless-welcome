@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SourceLess OS Welcome Center.
 
-Branded glassmorphic 5-slide onboarding tour replacing stock KDE plasma-welcome.
+Branded glassmorphic 4-slide onboarding tour replacing stock KDE plasma-welcome.
 Supports --autostart to run automatically once per user on first login or v2 upgrade.
 """
 
@@ -554,6 +554,25 @@ class WelcomeCenterWindow(QMainWindow):
     def mouseReleaseEvent(self, event):
         self._drag_pos = None
         super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Right:
+            idx = self.stack.currentIndex()
+            if idx < len(self.SLIDES) - 1:
+                self._go_to(idx + 1)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Left:
+            idx = self.stack.currentIndex()
+            if idx > 0:
+                self._go_to(idx - 1)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _go_to(self, idx):
         self.stack.setCurrentIndex(idx)

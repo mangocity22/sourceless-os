@@ -124,14 +124,17 @@ THEME_CANVAS_PALETTES = {
 
 
 def discover_wallpapers():
-    """Discover up to 4 curated SourceLess 4K wallpapers cleanly."""
+    """Discover up to 6 curated SourceLess 4K wallpapers cleanly."""
     candidates = []
     wp_root = "/usr/share/wallpapers"
     if not os.path.isdir(wp_root):
         return candidates
     preferred_order = [
         "SourceLess",
+        "Sourceless-Lunaria-Pearl",
+        "Sourceless-Crimson-Nebula",
         "Sourceless-Cyber-Aurora",
+        "Sourceless-Solaris-Gold",
         "Sourceless-Dark-Carbon",
         "Sourceless-Dark-Void",
         "Sourceless-Dark-Minimal",
@@ -146,7 +149,7 @@ def discover_wallpapers():
             if matches:
                 candidates.append((d.replace("-", " "), matches[0]))
                 break
-        if len(candidates) >= 4:
+        if len(candidates) >= 6:
             break
     return candidates
 
@@ -588,16 +591,17 @@ class SourcelessOOBEWindow(QMainWindow):
             theme_grid.addWidget(btn, idx // 3, idx % 3)
         lay.addLayout(theme_grid)
 
-        # Wallpaper Strip
+        # Wallpaper Grid (up to 6 curated 4K backdrops)
         if self._wallpapers:
             w_lbl = QLabel("4K Desktop Backdrop")
             w_lbl.setObjectName("fieldLabel")
             lay.addWidget(w_lbl)
 
-            wp_row = QHBoxLayout()
-            wp_row.setSpacing(10)
+            wp_grid = QGridLayout()
+            wp_grid.setSpacing(10)
             self._wp_group = QButtonGroup(self)
             self._wp_group.setExclusive(True)
+            self._wp_buttons = {}
             for idx, (wname, wpath) in enumerate(self._wallpapers):
                 wbtn = QPushButton()
                 wbtn.setObjectName("choiceCard")
@@ -614,7 +618,7 @@ class SourcelessOOBEWindow(QMainWindow):
                 pix = QPixmap(wpath)
                 if not pix.isNull():
                     thumb.setPixmap(
-                        pix.scaled(132, 60, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                        pix.scaled(148, 60, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
                     )
                 wl.addWidget(thumb)
 
@@ -624,9 +628,10 @@ class SourcelessOOBEWindow(QMainWindow):
                 wl.addWidget(cap)
 
                 self._wp_group.addButton(wbtn, idx)
+                self._wp_buttons[wpath] = wbtn
                 wbtn.clicked.connect(lambda _chk, wp=wpath: self._select_wallpaper(wp))
-                wp_row.addWidget(wbtn)
-            lay.addLayout(wp_row)
+                wp_grid.addWidget(wbtn, idx // 3, idx % 3)
+            lay.addLayout(wp_grid)
 
         lay.addSpacing(8)
         nav = QHBoxLayout()
@@ -811,6 +816,22 @@ class SourcelessOOBEWindow(QMainWindow):
         self._selected_theme = theme_id
         if hasattr(self, "_canvas"):
             self._canvas.set_palette(theme_id)
+        preferred = {
+            "SourcelessGlass": ("SourceLess",),
+            "SourcelessLunaria": ("Sourceless-Lunaria-Pearl", "Sourceless-Dark-Minimal"),
+            "SourcelessCrimson": ("Sourceless-Crimson-Nebula", "Sourceless-Dark-Void"),
+            "SourcelessAurora": ("Sourceless-Cyber-Aurora", "Sourceless-Dark-Grid"),
+            "SourcelessSolaris": ("Sourceless-Solaris-Gold", "SourceLess"),
+            "SourcelessObsidian": ("Sourceless-Dark-Carbon", "Sourceless-Dark-Void"),
+        }.get(theme_id, ())
+        for target_dir in preferred:
+            matched = next((wp for _, wp in self._wallpapers if f"/{target_dir}/" in wp), None)
+            if matched:
+                self._selected_wallpaper = matched
+                wbtn = getattr(self, "_wp_buttons", {}).get(matched)
+                if wbtn is not None:
+                    wbtn.setChecked(True)
+                break
 
     def _select_wallpaper(self, wallpaper_path):
         self._selected_wallpaper = wallpaper_path

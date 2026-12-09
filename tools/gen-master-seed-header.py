@@ -197,9 +197,11 @@ def main() -> int:
         "",
     ]
     write_secure_text(out_path, "\n".join(header_lines))
-    print("[Sourceless] Generated obfuscated offline Master Key midstate header.")
+    fp = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:6].upper()
+    print(f"[Sourceless] Generated obfuscated offline Master Key midstate header (len={len(seed)}, sha256[:6]={fp}).")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+

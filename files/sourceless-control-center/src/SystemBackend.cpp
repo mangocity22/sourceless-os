@@ -89,17 +89,23 @@ SystemBackend::SystemBackend(const QString &startPage, QObject *parent)
     // Defer subprocess/D-Bus probes until after the event loop starts and the window is shown
     QTimer::singleShot(0, this, &SystemBackend::scheduleStartupRefresh);
 
-    // Refresh live metrics (clock, RAM/disk, OS updates, audio, security, battery) every 6 seconds
-    connect(&m_periodicTimer, &QTimer::timeout, this, [this]() {
+    // Refresh live metrics every 6s; network & security every 12s; OS updates every 18s
+    connect(&m_periodicTimer, &QTimer::timeout, this, [this, tick = 0]() mutable {
+        ++tick;
         loadDynamicSystemMetrics();
-        refreshSystemUpdate();
         m_currentDateTime = QDateTime::currentDateTime().toString(
             m_use24Hour ? QStringLiteral("dddd, dd MMMM yyyy  •  HH:mm") : QStringLiteral("dddd, dd MMMM yyyy  •  hh:mm AP"));
         emit timeChanged();
         refreshAudio();
-        refreshSecurity();
         if (m_hasBattery) {
             refreshPower();
+        }
+        if (tick % 2 == 0) {
+            refreshNetwork();
+            refreshSecurity();
+        }
+        if (tick % 3 == 0) {
+            refreshSystemUpdate();
         }
     });
     m_periodicTimer.start(6000);
@@ -1558,6 +1564,27 @@ void SystemBackend::setNightLight(bool enabled, int temp)
 // -----------------------------------------------------------------------------
 // 4. NETWORK & INTERNET (NetworkManager nmcli)
 // -----------------------------------------------------------------------------
+static QStringList splitNmcliTerseLine(const QString &line)
+{
+    QStringList fields;
+    QString cur;
+    cur.reserve(line.size());
+    for (int i = 0; i < line.size(); ++i) {
+        const QChar ch = line.at(i);
+        if (ch == QLatin1Char('\\') && i + 1 < line.size()) {
+            cur.append(line.at(i + 1));
+            ++i;
+        } else if (ch == QLatin1Char(':')) {
+            fields.append(cur);
+            cur.clear();
+        } else {
+            cur.append(ch);
+        }
+    }
+    fields.append(cur);
+    return fields;
+}
+
 void SystemBackend::refreshNetwork()
 {
     struct NetworkSnapshot {
@@ -1579,7 +1606,7 @@ void SystemBackend::refreshNetwork()
                 {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("NAME,TYPE,DEVICE"), QStringLiteral("connection"), QStringLiteral("show"), QStringLiteral("--active")}, 2000);
 
             for (const QString &line : activeConns.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-                const QStringList fields = line.split(QLatin1Char(':'));
+                const QStringList fields = splitNmcliTerseLine(line);
                 if (fields.size() >= 3) {
                     const QString name = fields.at(0);
                     const QString type = fields.at(1);
@@ -1624,27 +1651,6 @@ void SystemBackend::setWifiEnabled(bool enabled)
         m_wifiNetworks.clear();
         refreshNetwork();
     }
-}
-
-static QStringList splitNmcliTerseLine(const QString &line)
-{
-    QStringList fields;
-    QString cur;
-    cur.reserve(line.size());
-    for (int i = 0; i < line.size(); ++i) {
-        const QChar ch = line.at(i);
-        if (ch == QLatin1Char('\\') && i + 1 < line.size()) {
-            cur.append(line.at(i + 1));
-            ++i;
-        } else if (ch == QLatin1Char(':')) {
-            fields.append(cur);
-            cur.clear();
-        } else {
-            cur.append(ch);
-        }
-    }
-    fields.append(cur);
-    return fields;
 }
 
 void SystemBackend::scanWifi()
@@ -1833,22 +1839,42 @@ void SystemBackend::setBluetoothEnabled(bool enabled)
 
 void SystemBackend::scanBluetooth()
 {
+    if (m_inflightTasks.contains(QStringLiteral("bluetoothScan"))) {
+        return;
+    }
     if (!m_bluetoothEnabled) {
         setBluetoothEnabled(true);
     }
     notifyStatus(QStringLiteral("Scanning Bluetooth devices..."));
-    runCommand(QStringLiteral("bluetoothctl"), {QStringLiteral("--timeout"), QStringLiteral("3"), QStringLiteral("scan"), QStringLiteral("on")}, 4000);
-    refreshBluetooth();
-    notifyStatus(QStringLiteral("Bluetooth scan complete — updating device list..."));
+    runAsyncTask(
+        QStringLiteral("bluetoothScan"),
+        [this]() {
+            runCommandCancellable(QStringLiteral("bluetoothctl"),
+                {QStringLiteral("--timeout"), QStringLiteral("3"), QStringLiteral("scan"), QStringLiteral("on")}, 4500);
+            return true;
+        },
+        [this](bool) {
+            refreshBluetooth();
+            notifyStatus(QStringLiteral("Bluetooth scan complete — updating device list..."));
+        });
 }
 
 void SystemBackend::toggleBluetoothDevice(const QString &mac, bool connectDevice)
 {
-    if (mac.isEmpty()) {
+    if (mac.isEmpty() || m_inflightTasks.contains(QStringLiteral("bluetoothToggle"))) {
         return;
     }
-    runCommand(QStringLiteral("bluetoothctl"), {connectDevice ? QStringLiteral("connect") : QStringLiteral("disconnect"), mac}, 4000);
-    refreshBluetooth();
+    notifyStatus(QStringLiteral("%1 %2...").arg(connectDevice ? QStringLiteral("Connecting") : QStringLiteral("Disconnecting"), mac));
+    runAsyncTask(
+        QStringLiteral("bluetoothToggle"),
+        [this, mac, connectDevice]() {
+            runCommandCancellable(QStringLiteral("bluetoothctl"),
+                {connectDevice ? QStringLiteral("connect") : QStringLiteral("disconnect"), mac}, 5000);
+            return true;
+        },
+        [this](bool) {
+            refreshBluetooth();
+        });
 }
 
 void SystemBackend::loadInputSettings()
@@ -3024,10 +3050,22 @@ void SystemBackend::uninstallApp(const QString &appId)
         notifyStatus(QStringLiteral("System core applications cannot be removed."));
         return;
     }
+    if (m_inflightTasks.contains(QStringLiteral("uninstallApp"))) {
+        notifyStatus(QStringLiteral("Another application removal is already in progress."));
+        return;
+    }
     notifyStatus(QStringLiteral("Uninstalling %1...").arg(appId));
-    runCommand(QStringLiteral("flatpak"), {QStringLiteral("uninstall"), QStringLiteral("-y"), QStringLiteral("--noninteractive"), appId}, 15000);
-    refreshApps();
-    notifyStatus(QStringLiteral("Removed %1").arg(appId));
+    runAsyncTask(
+        QStringLiteral("uninstallApp"),
+        [this, appId]() {
+            runCommandCancellable(QStringLiteral("flatpak"),
+                {QStringLiteral("uninstall"), QStringLiteral("-y"), QStringLiteral("--noninteractive"), appId}, 30000);
+            return appId;
+        },
+        [this](const QString &removedId) {
+            refreshApps();
+            notifyStatus(QStringLiteral("Removed %1").arg(removedId));
+        });
 }
 
 void SystemBackend::updateAllApps()
@@ -3550,10 +3588,18 @@ void SystemBackend::refreshSecurity()
             // Check journald for support unlock or interactive shell audit logs in current boot
             const QString auditLogs = runCommandCancellable(QStringLiteral("sh"),
                 {QStringLiteral("-c"),
-                 QStringLiteral("journalctl -b -t sourceless-security -t sourceless-audit --no-pager -q -n 5 2>/dev/null")}, 1500);
-            const bool hasAuditActivity = !auditLogs.isEmpty();
+                 QStringLiteral("journalctl -b -t sourceless-security -t sourceless-audit --no-pager -q -n 10 2>/dev/null")}, 1500);
+            bool hasBlockedUnlockAttempt = false;
+            bool hasGenuineAuditActivity = false;
+            for (const QString &entry : auditLogs.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                if (entry.contains(QStringLiteral("FAILED SUPPORT UNLOCK ATTEMPT"))) {
+                    hasBlockedUnlockAttempt = true;
+                } else {
+                    hasGenuineAuditActivity = true;
+                }
+            }
 
-            snap.isTampered = tamperFlagFile || snap.supportSessionActive || inWheelGroup || hasAuditActivity;
+            snap.isTampered = tamperFlagFile || snap.supportSessionActive || inWheelGroup || hasGenuineAuditActivity;
 
             if (snap.isTampered) {
                 score -= 35;
@@ -3561,13 +3607,19 @@ void SystemBackend::refreshSecurity()
                 if (tamperFlagFile) reasons << QStringLiteral("Tamper Seal Broken");
                 if (snap.supportSessionActive) reasons << QStringLiteral("Terminal Active");
                 if (inWheelGroup) reasons << QStringLiteral("Wheel Admin");
-                if (hasAuditActivity && !tamperFlagFile) reasons << QStringLiteral("Sudo / Shell Audit Logged");
+                if (hasGenuineAuditActivity && !tamperFlagFile) reasons << QStringLiteral("Sudo / Shell Audit Logged");
                 snap.systemIntegrity = QStringLiteral("Modified (%1)").arg(reasons.join(QStringLiteral(" • ")));
 
                 events.append(QVariantMap{{QStringLiteral("title"), QStringLiteral("System Integrity Modified: ") + reasons.join(QStringLiteral(", "))},
                                           {QStringLiteral("severity"), QStringLiteral("critical")}});
             } else {
                 snap.systemIntegrity = QStringLiteral("Verified Immutable (OSTree + Cosign)");
+            }
+
+            if (hasBlockedUnlockAttempt) {
+                score -= 5;
+                events.append(QVariantMap{{QStringLiteral("title"), QStringLiteral("Blocked invalid Support Gate unlock attempt(s) logged this boot")},
+                                          {QStringLiteral("severity"), QStringLiteral("warning")}});
             }
 
             if (snap.supportSessionActive) {
@@ -3628,28 +3680,46 @@ void SystemBackend::resetTerminalSandbox()
 
 void SystemBackend::runQuickSecurityScan()
 {
-    notifyStatus(QStringLiteral("Running YARA threat scan on ~/Downloads and ~/.config..."));
-    const QString downloadsDir = QDir::homePath() + QStringLiteral("/Downloads");
-    const QString cmd = QStringLiteral(
-        "count=$(find \"%1\" -type f 2>/dev/null | wc -l); "
-        "hits=$(yara -r -w /etc/sourceless/rules/*.yar \"%1\" 2>/dev/null | wc -l); "
-        "echo \"$count:$hits\"").arg(downloadsDir);
-
-    const QString result = runCommand(QStringLiteral("sh"), {QStringLiteral("-c"), cmd}, 8000);
-    const QStringList parts = result.split(QLatin1Char(':'));
-    const int filesScanned = parts.value(0).trimmed().toInt();
-    const int threatsFound = parts.value(1).trimmed().toInt();
-
-    if (threatsFound > 0) {
-        m_lastScanResult = QStringLiteral("ALERT: %1 threat(s) detected across %2 files in ~/Downloads!").arg(threatsFound).arg(filesScanned);
-        notifyStatus(m_lastScanResult);
-    } else {
-        m_lastScanResult = QStringLiteral("Clean (%1 files scanned in ~/Downloads • 0 threats found at %2)")
-            .arg(filesScanned)
-            .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
-        notifyStatus(QStringLiteral("YARA Scan Complete: 0 threats detected"));
+    if (m_inflightTasks.contains(QStringLiteral("yaraScan"))) {
+        return;
     }
-    emit securityChanged();
+    notifyStatus(QStringLiteral("Running YARA threat scan on ~/Downloads and ~/.config/autostart..."));
+    struct YaraScanResult {
+        int filesScanned = 0;
+        int threatsFound = 0;
+    };
+    const QString downloadsDir = QDir::homePath() + QStringLiteral("/Downloads");
+    const QString autostartDir = QDir::homePath() + QStringLiteral("/.config/autostart");
+
+    runAsyncTask(
+        QStringLiteral("yaraScan"),
+        [this, downloadsDir, autostartDir]() {
+            const QString script = QStringLiteral(
+                "count=$(find \"$1\" \"$2\" -type f 2>/dev/null | wc -l); "
+                "hits=$(yara -r -w /etc/sourceless/rules/*.yar \"$1\" \"$2\" 2>/dev/null | wc -l); "
+                "printf '%s:%s\\n' \"$count\" \"$hits\"");
+            const QString result = runCommandCancellable(QStringLiteral("sh"),
+                {QStringLiteral("-c"), script, QStringLiteral("sh"), downloadsDir, autostartDir}, 15000);
+            YaraScanResult res;
+            const QStringList parts = result.split(QLatin1Char(':'));
+            res.filesScanned = parts.value(0).trimmed().toInt();
+            res.threatsFound = parts.value(1).trimmed().toInt();
+            return res;
+        },
+        [this](YaraScanResult res) {
+            if (res.threatsFound > 0) {
+                m_lastScanResult = QStringLiteral("ALERT: %1 threat(s) detected across %2 files!")
+                    .arg(res.threatsFound)
+                    .arg(res.filesScanned);
+                notifyStatus(m_lastScanResult);
+            } else {
+                m_lastScanResult = QStringLiteral("Clean (%1 files scanned • 0 threats found at %2)")
+                    .arg(res.filesScanned)
+                    .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")));
+                notifyStatus(QStringLiteral("YARA Scan Complete: 0 threats detected"));
+            }
+            emit securityChanged();
+        });
 }
 
 void SystemBackend::resetDesktopLayout()

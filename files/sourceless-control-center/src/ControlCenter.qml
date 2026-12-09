@@ -30,6 +30,11 @@ ApplicationWindow {
         onActivated: if (backend) backend.revertDisplayOrientation()
     }
 
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: searchField.forceActiveFocus()
+    }
+
     // Live Reactive Theme Tokens across all 6 Official SourceLess Themes
     readonly property string activeThemeId: backend ? backend.currentTheme : "SourcelessGlass"
     readonly property bool isLightTheme: activeThemeId === "SourcelessLunaria"
@@ -287,6 +292,7 @@ ApplicationWindow {
             "telemetry": cardTelemetry,
             "scanner": cardScanner,
             "audit": cardAudit,
+            "sandbox": cardSandbox,
             "support": cardSupport,
             "acc-vision": cardAccVision,
             "acc-cursor": cardAccCursor,
@@ -489,8 +495,8 @@ ApplicationWindow {
         width: 46
         height: 24
         radius: 12
-        color: checkedState ? root.brandHighlight : Qt.rgba(0.25, 0.28, 0.38, 0.9)
-        border.color: checkedState ? root.brandHighlightHover : Qt.rgba(1, 1, 1, 0.2)
+        color: checkedState ? root.brandHighlight : (root.isLightTheme ? Qt.rgba(0.68, 0.72, 0.80, 0.9) : Qt.rgba(0.25, 0.28, 0.38, 0.9))
+        border.color: checkedState ? root.brandHighlightHover : (root.isLightTheme ? Qt.rgba(0, 0, 0, 0.16) : Qt.rgba(1, 1, 1, 0.2))
         border.width: 1
 
         Rectangle {
@@ -524,7 +530,7 @@ ApplicationWindow {
             width: sliderControl.availableWidth
             height: implicitHeight
             radius: 3
-            color: Qt.rgba(0.22, 0.25, 0.35, 0.95)
+            color: root.isLightTheme ? Qt.rgba(0.80, 0.84, 0.91, 0.95) : Qt.rgba(0.22, 0.25, 0.35, 0.95)
 
             Rectangle {
                 width: sliderControl.visualPosition * parent.width
@@ -559,7 +565,7 @@ ApplicationWindow {
         Rectangle {
             anchors.fill: parent
             radius: 4
-            color: Qt.rgba(0.22, 0.25, 0.35, 0.95)
+            color: root.isLightTheme ? Qt.rgba(0.82, 0.85, 0.92, 0.95) : Qt.rgba(0.22, 0.25, 0.35, 0.95)
 
             Rectangle {
                 width: Math.max(6, Math.min(1.0, progRoot.percentValue / 100.0) * parent.width)
@@ -614,8 +620,14 @@ ApplicationWindow {
                 context.lineTo(width, 0);
                 context.lineTo(width / 2, height);
                 context.closePath();
-                context.fillStyle = "#E8ECFF";
+                context.fillStyle = root.textMain.toString();
                 context.fill();
+            }
+
+            Connections {
+                target: root
+                function onIsLightThemeChanged() { canvas.requestPaint() }
+                function onActiveThemeIdChanged() { canvas.requestPaint() }
             }
         }
 
@@ -633,7 +645,7 @@ ApplicationWindow {
         background: Rectangle {
             implicitWidth: 210
             implicitHeight: 36
-            color: comboControl.down || comboControl.popup.visible ? Qt.rgba(0.18, 0.20, 0.29, 0.98) : root.bgInput
+            color: comboControl.down || comboControl.popup.visible ? (root.isLightTheme ? Qt.rgba(0.90, 0.92, 0.97, 0.98) : Qt.rgba(0.18, 0.20, 0.29, 0.98)) : root.bgInput
             border.color: comboControl.popup.visible || comboControl. hovered ? root.brandHighlight : root.borderSubtle
             border.width: 1
             radius: 6
@@ -752,7 +764,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         height: 68
                         radius: 10
-                        color: root.currentPage === 9 ? Qt.rgba(0.38, 0.33, 0.95, 0.22) : (profileMouse.containsMouse ? root.bgCardHover : "transparent")
+                        color: root.currentPage === 9 ? Qt.rgba(root.brandHighlight.r, root.brandHighlight.g, root.brandHighlight.b, 0.22) : (profileMouse.containsMouse ? root.bgCardHover : "transparent")
                         border.color: root.currentPage === 9 ? root.brandHighlight : "transparent"
                         border.width: root.currentPage === 9 ? 1 : 0
 
@@ -887,7 +899,7 @@ ApplicationWindow {
                                 width: 22
                                 height: 22
                                 radius: 11
-                                color: clearSearchMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                                color: clearSearchMouse.containsMouse ? (root.isLightTheme ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.12)) : "transparent"
 
                                 Label {
                                     anchors.centerIn: parent
@@ -1088,7 +1100,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 height: 46
                                 radius: 7
-                                color: isRowActive ? Qt.rgba(0.38, 0.33, 0.95, 0.28) : "transparent"
+                                color: isRowActive ? Qt.rgba(root.brandHighlight.r, root.brandHighlight.g, root.brandHighlight.b, 0.24) : "transparent"
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -1178,7 +1190,7 @@ ApplicationWindow {
                             width: 34
                             height: 26
                             radius: 7
-                            color: minMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
+                            color: minMouse.containsMouse ? (root.isLightTheme ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.09)) : "transparent"
 
                             Label {
                                 anchors.centerIn: parent
@@ -1202,7 +1214,7 @@ ApplicationWindow {
                             width: 34
                             height: 26
                             radius: 7
-                            color: maxMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
+                            color: maxMouse.containsMouse ? (root.isLightTheme ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.09)) : "transparent"
 
                             Rectangle {
                                 anchors.centerIn: parent
@@ -1324,7 +1336,7 @@ ApplicationWindow {
                                     width: 64
                                     height: 64
                                     radius: 14
-                                    color: Qt.rgba(0.38, 0.33, 0.95, 0.2)
+                                    color: Qt.rgba(root.brandHighlight.r, root.brandHighlight.g, root.brandHighlight.b, 0.18)
                                     border.color: root.brandHighlight
                                     border.width: 1
 
@@ -1565,6 +1577,7 @@ ApplicationWindow {
                                     }
                                     WinProgressBar {
                                         percentValue: backend ? backend.diskPercent : 20
+                                        barColor: (backend && backend.diskPercent >= 88) ? root.statusRed : ((backend && backend.diskPercent >= 75) ? root.statusAmber : root.brandHighlight)
                                     }
                                 }
 
@@ -1579,6 +1592,7 @@ ApplicationWindow {
                                     }
                                     WinProgressBar {
                                         percentValue: backend ? backend.ramPercent : 30
+                                        barColor: (backend && backend.ramPercent >= 88) ? root.statusRed : ((backend && backend.ramPercent >= 75) ? root.statusAmber : root.brandHighlight)
                                     }
                                 }
                             }
@@ -2793,6 +2807,16 @@ ApplicationWindow {
                                                 color: root.textMain
                                                 font.pixelSize: 13
                                                 background: Item {}
+                                                onVisibleChanged: {
+                                                    if (visible) {
+                                                        text = ""
+                                                        forceActiveFocus()
+                                                    }
+                                                }
+                                                onAccepted: {
+                                                    backend.connectWifi(modelData.ssid, wifiPassInput.text)
+                                                    root.selectedWifiSsid = ""
+                                                }
                                             }
                                         }
 

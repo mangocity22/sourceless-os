@@ -279,22 +279,24 @@ PYEOF
         -H "X-Sourceless-Token: $CLIENT_TOKEN" \
         -d "$REPORT_JSON")
 
-    CMD=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('command', 'none'))" 2>/dev/null)
-    NEW_UNLOCK_SECRET=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret', ''))" 2>/dev/null)
-    NEW_UNLOCK_VER=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('unlock_secret_version', 0))" 2>/dev/null)
-    if [ -n "$NEW_UNLOCK_SECRET" ]; then
-        persist_unlock_secret "$NEW_UNLOCK_SECRET" "$NEW_UNLOCK_VER"
-    fi
-
-    # --- REMOTE COMMAND JOB DISPATCH, NOTICE & CANCELLATION ---
-    FAST_POLL=$(RESP_JSON="$RESPONSE" python3 - "$JOB_RUN_DIR" "$HWID" "$CLIENT_TOKEN" "$JOB_UPDATE_URL" << 'PYEOF'
+    # --- SINGLE-PASS REPORT PARSE, UNLOCK SECRET ROTATION & REMOTE JOB DISPATCH ---
+    mapfile -t PARSED_RESP < <(RESP_JSON="$RESPONSE" python3 - "$JOB_RUN_DIR" "$HWID" "$CLIENT_TOKEN" "$JOB_UPDATE_URL" << 'PYEOF'
 import glob, json, os, pwd, re, subprocess, sys
 run_dir, hwid, token, update_url = sys.argv[1:5]
 try:
     data = json.loads(os.environ.get("RESP_JSON") or "{}")
+    if not isinstance(data, dict):
+        data = {}
 except Exception:
-    print("false")
+    print("none\n\n0\nfalse")
     sys.exit(0)
+
+cmd = str(data.get("command") or "none").replace("\n", " ").strip() or "none"
+unlock_secret = str(data.get("unlock_secret") or "").replace("\n", "").strip()
+try:
+    unlock_ver = str(int(data.get("unlock_secret_version") or 0))
+except Exception:
+    unlock_ver = "0"
 
 notice = data.get("remote_notice")
 if isinstance(notice, dict) and notice.get("body"):
@@ -333,6 +335,7 @@ if re.match(r"^[a-fA-F0-9_-]{6,64}$", cid):
     with open(os.path.join(run_dir, f"{cid}.cancel"), "a", encoding="utf-8"):
         pass
 
+fast_state = "true" if data.get("fast_poll") else "false"
 job = data.get("remote_job")
 if isinstance(job, dict):
     jid = str(job.get("id") or "").strip()
@@ -345,12 +348,21 @@ if isinstance(job, dict):
         fd = os.open(jpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
-        print(f"job:{jid}")
-        sys.exit(0)
+        fast_state = f"job:{jid}"
 
-print("true" if data.get("fast_poll") else "false")
+print(cmd)
+print(unlock_secret)
+print(unlock_ver)
+print(fast_state)
 PYEOF
 )
+    CMD="${PARSED_RESP[0]:-none}"
+    NEW_UNLOCK_SECRET="${PARSED_RESP[1]:-}"
+    NEW_UNLOCK_VER="${PARSED_RESP[2]:-0}"
+    FAST_POLL="${PARSED_RESP[3]:-false}"
+    if [ -n "$NEW_UNLOCK_SECRET" ]; then
+        persist_unlock_secret "$NEW_UNLOCK_SECRET" "$NEW_UNLOCK_VER"
+    fi
     if [[ "$FAST_POLL" == job:* ]]; then
         JOB_ID_LAUNCH="${FAST_POLL#job:}"
         FAST_POLL="true"
@@ -403,7 +415,7 @@ PYEOF
         WAYLAND_NAME=$(basename "$WAYLAND_SOCK" 2>/dev/null)
         [ -z "$WAYLAND_NAME" ] && WAYLAND_NAME="wayland-0"
 
-        if systemd-run --machine="${ACTIVE_USER}@.host" --user --pipe --wait \
+        if timeout 105 systemd-run --machine="${ACTIVE_USER}@.host" --user --pipe --wait \
             --setenv=WAYLAND_DISPLAY="$WAYLAND_NAME" \
             --setenv=XDG_RUNTIME_DIR="/run/user/${ACTIVE_UID}" \
             --setenv=DISPLAY=":0" \
@@ -440,7 +452,9 @@ PYEOF
     elif [ "$CMD" = "stop_support" ]; then
         rm -f /tmp/sourceless_support_active /tmp/.sourceless_support_active
         killall -9 konsole 2>/dev/null || true
-        pkill -u "$ACTIVE_USER" -f "/usr/bin/konsole" 2>/dev/null || true
+        if [ -n "${ACTIVE_USER:-}" ]; then
+            pkill -u "$ACTIVE_USER" -f "/usr/bin/konsole" 2>/dev/null || true
+        fi
         systemctl stop rustdesk.service || true
         pkill -f zenity 2>/dev/null || true
     fi

@@ -33,8 +33,9 @@ Rectangle {
             Layout.fillHeight: true
             Layout.fillWidth: true
             font.pointSize: 12
-
+            color: main.textColor
             placeholderText: i18n("Search apps, settings, files...")
+            placeholderTextColor: Qt.rgba(main.textColor.r, main.textColor.g, main.textColor.b, 0.58)
             background: Rectangle{
                 color: "transparent"
             }

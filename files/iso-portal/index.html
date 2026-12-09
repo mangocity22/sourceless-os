@@ -645,7 +645,7 @@
           <a class="btn" href="/iso/build-info.txt" target="_blank" rel="noopener">
             View build-info.txt
           </a>
-          <a class="btn" id="lanMirrorBtn" href="http://192.168.1.158/" hidden>
+          <a class="btn" id="lanMirrorBtn" href="http://192.168.1.158/iso/" hidden>
             Switch to LAN Mirror (192.168.1.158)
           </a>
         </div>
@@ -1022,7 +1022,17 @@
 
       async function fetchManifestDigestOnly(repo, tag) {
         try {
-          const res = await fetch("/v2/" + repo + "/manifests/" + encodeURIComponent(tag), {
+          const url = "/v2/" + repo + "/manifests/" + encodeURIComponent(tag);
+          let res = await fetch(url, {
+            method: "HEAD",
+            headers: { Accept: MANIFEST_ACCEPT },
+            cache: "no-store",
+          });
+          if (res.ok) {
+            const headDigest = res.headers.get("Docker-Content-Digest");
+            if (headDigest) return headDigest;
+          }
+          res = await fetch(url, {
             method: "GET",
             headers: { Accept: MANIFEST_ACCEPT },
             cache: "no-store",

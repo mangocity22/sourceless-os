@@ -30,7 +30,7 @@ if [ "${#WATCH_DIRS[@]}" -eq 0 ]; then
 fi
 
 # Monitor Downloads and Autostart directories simultaneously across user workspaces
-inotifywait -m -e close_write,moved_to --format "%w%f" "${WATCH_DIRS[@]}" | while read -r FILE; do
+inotifywait -m -e close_write,moved_to --format "%w%f" "${WATCH_DIRS[@]}" | while IFS= read -r FILE; do
     case "$FILE" in
         *.crdownload|*.part|*.tmp|*.downloading) continue ;;
     esac

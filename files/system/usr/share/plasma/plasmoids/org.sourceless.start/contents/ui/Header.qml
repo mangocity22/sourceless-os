@@ -125,9 +125,9 @@ Item {
 
       Kirigami.Icon {
           id: settingsImage
-          anchors.verticalCenter: parent.verticalCenter
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.fill: parent
+          anchors.centerIn: parent
+          width: iconSize
+          height: iconSize
           source: Qt.resolvedUrl("icons/feather/stngs.svg")
           isMask: true
           color: main.textColor
@@ -151,12 +151,12 @@ Item {
         down: contextMenu.status === PlasmaExtras.Menu.Open || pressed
         Kirigami.Icon {
           id: powerImage
-          anchors.verticalCenter: parent.verticalCenter
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.fill: parent
+          anchors.centerIn: parent
+          width: iconSize
+          height: iconSize
           source: Qt.resolvedUrl("icons/feather/pwr.svg")
           isMask: true
-          color: Kirigami.Theme.textColor
+          color: main.textColor
         }
 
         Keys.onLeftPressed: event => {
