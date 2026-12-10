@@ -274,17 +274,22 @@ prune_podman_storage() {
     if [ -n "$keep_ref" ] && podman image exists "$keep_ref" >/dev/null 2>&1 && { [ "$force_keep" = "1" ] || [ "${avail_kb:-0}" -ge "$MIN_CACHE_FREE_KB" ]; }; then
         local keep_id
         keep_id="$(podman image inspect --format '{{.Id}}' "$keep_ref" 2>/dev/null || true)"
+        keep_id="${keep_id#sha256:}"
+        if [ -z "$keep_id" ]; then
+            return 0
+        fi
         if [ "$force_keep" != "1" ]; then
             podman tag "$keep_ref" "$LOCAL_CACHE_TAG" >/dev/null 2>&1 || true
         fi
-        local img_id
+        local img_id img_clean
         for img_id in $(podman images --no-trunc -q 2>/dev/null | sort -u); do
-            if [ -n "$keep_id" ] && [ "$img_id" != "$keep_id" ]; then
+            img_clean="${img_id#sha256:}"
+            if [ -n "$img_clean" ] && [ "$img_clean" != "$keep_id" ]; then
                 podman rmi -f "$img_id" >/dev/null 2>&1 || true
             fi
         done
         podman image prune -f >/dev/null 2>&1 || true
-    else
+    elif [ "$force_keep" != "1" ]; then
         podman rmi -a -f >/dev/null 2>&1 || true
         podman system prune -a -f >/dev/null 2>&1 || true
     fi
@@ -522,6 +527,9 @@ cmd_apply_on_shutdown() {
     local src_root=""
     local mounted_podman=0
 
+    # Reclaim only prior Podman images BEFORE mounting the pending update image
+    prune_podman_storage "${UPDATE_REPO}@${pending_digest}" 1
+
     if [ -x "${STAGING_DIR}/usr/lib/systemd/systemd" ]; then
         src_root="$(readlink -f "$STAGING_DIR" 2>/dev/null || echo "$STAGING_DIR")"
     elif command -v podman >/dev/null 2>&1; then
@@ -529,7 +537,10 @@ cmd_apply_on_shutdown() {
         [ -n "$src_root" ] && mounted_podman=1
     fi
 
-    [ -n "$src_root" ] && [ -x "${src_root}/usr/lib/systemd/systemd" ] || exit 0
+    [ -n "$src_root" ] && [ -x "${src_root}/usr/lib/systemd/systemd" ] || {
+        log_msg "ERROR: Staged rootfs missing or unmounted (${src_root:-none}); aborting update apply without marking installed."
+        exit 1
+    }
 
     if command -v plymouth >/dev/null 2>&1; then
         plymouth display-message --text="Installing SourceLess OS Update... Do not turn off your computer" 2>/dev/null || true
@@ -540,8 +551,6 @@ cmd_apply_on_shutdown() {
     [ -f "$INSTALLED_FILE" ] && prev_digest="$(tr -d '\r\n' < "$INSTALLED_FILE" 2>/dev/null || true)"
     local created_snap=""
 
-    # Reclaim prior Podman images and stale rollback snapshots BEFORE creating this update's single rollback snapshot
-    prune_podman_storage "${UPDATE_REPO}@${pending_digest}" 1
     if command -v btrfs >/dev/null 2>&1 && findmnt -n -o FSTYPE / 2>/dev/null | grep -qw btrfs; then
         mkdir -p /.snapshots
         ls -1dt /.snapshots/pre-update-* 2>/dev/null | while read -r old_snap; do
@@ -554,12 +563,23 @@ cmd_apply_on_shutdown() {
     fi
 
     [ -x /usr/bin/rsync ] || exit 1
+    [ -d "${src_root}/usr" ] && [ -x "${src_root}/usr/lib/systemd/systemd" ] || {
+        log_msg "ERROR: ${src_root}/usr disappeared before rsync; aborting update apply."
+        exit 1
+    }
     command -v plymouth >/dev/null 2>&1 && plymouth system-update --progress=35 2>/dev/null || true
+
+    local expected_ver=""
+    [ -f "${src_root}/usr/lib/sourceless-version" ] && expected_ver="$(tr -d '\r\n' < "${src_root}/usr/lib/sourceless-version" 2>/dev/null || true)"
 
     local usr_rc=0
     rsync -aHA --delete "${src_root}/usr/" /usr/ || usr_rc=$?
     if [ "$usr_rc" -ne 0 ] && [ "$usr_rc" -ne 23 ] && [ "$usr_rc" -ne 24 ]; then
         exit "$usr_rc"
+    fi
+    if [ -n "$expected_ver" ] && [ "$(get_version)" != "$expected_ver" ]; then
+        log_msg "ERROR: /usr/lib/sourceless-version mismatch after rsync (expected ${expected_ver}, got $(get_version), rsync exit ${usr_rc}); refusing to mark installed."
+        exit 1
     fi
     command -v plymouth >/dev/null 2>&1 && plymouth system-update --progress=65 2>/dev/null || true
 
