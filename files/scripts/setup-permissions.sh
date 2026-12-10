@@ -771,7 +771,7 @@ if command -v dracut >/dev/null 2>&1; then
     cat << 'EOF' > /etc/dracut.conf.d/99-sourceless-live.conf
 add_dracutmodules+=" dmsquash-live dmsquash-live-autooverlay pollcdrom "
 add_drivers+=" squashfs overlay loop isofs sr_mod cdrom btrfs ext4 xfs vfat nvme "
-omit_drivers+=" nvidia nvidia_drm nvidia_modeset nvidia_uvm nouveau "
+omit_drivers+=" nvidia nvidia_drm nvidia_modeset nvidia_uvm nouveau nova_core "
 hostonly="no"
 hostonly_cmdline="no"
 EOF
@@ -779,7 +779,7 @@ EOF
         if [ -d "$kver_dir" ] && [ -f "$kver_dir/vmlinuz" ]; then
             kver="$(basename "$kver_dir")"
             echo "[Sourceless] Regenerating initramfs for $kver with dmsquash-live (NVIDIA omitted for on-demand load)..."
-            dracut --no-hostonly --no-hostonly-cmdline --kver "$kver" --force --force-add "dmsquash-live dmsquash-live-autooverlay pollcdrom" --add-drivers "squashfs overlay loop isofs sr_mod cdrom btrfs ext4 xfs vfat nvme" --omit-drivers "nvidia nvidia_drm nvidia_modeset nvidia_uvm nouveau" "$kver_dir/initramfs.img" > /tmp/dracut.log 2>&1 || {
+            dracut --no-hostonly --no-hostonly-cmdline --kver "$kver" --force --force-add "dmsquash-live dmsquash-live-autooverlay pollcdrom" --add-drivers "squashfs overlay loop isofs sr_mod cdrom btrfs ext4 xfs vfat nvme" --omit-drivers "nvidia nvidia_drm nvidia_modeset nvidia_uvm nouveau nova_core" "$kver_dir/initramfs.img" > /tmp/dracut.log 2>&1 || {
                 echo "[Sourceless] ERROR: dracut exited non-zero!"
                 tail -n 30 /tmp/dracut.log
                 exit 1

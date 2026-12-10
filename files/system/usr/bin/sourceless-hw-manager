@@ -25,9 +25,12 @@ CONFIG_PATH = Path("/etc/sourceless/hw-config.json")
 ENV_CONF_PATH = Path("/etc/environment.d/60-sourceless-gpu.conf")
 PROFILE_SH_PATH = Path("/etc/profile.d/sourceless-gpu.sh")
 MOK_CERT_CANDIDATES = (
+    "/etc/pki/akmods/certs/akmods-ublue.der",
+    "/usr/share/ublue-os/etc/pki/akmods/certs/akmods-ublue.der",
     "/etc/pki/akmods/certs/public_key.der",
     "/usr/share/ublue-os/akmods/public_key.der",
 )
+FLATPAK_GAMING_FILTER = Path("/etc/flatpak/sourceless-gaming.filter")
 MOK_ENROLL_PASSWORD = "sourceless"
 
 MANAGED_GPU_ENV_KEYS = (
@@ -581,6 +584,31 @@ def probe_gaming_stack():
     }
 
 
+def ensure_flatpak_gaming_remote():
+    """Ensure curated flathub-gaming remote exists on both fresh installs and OTA-upgraded hosts."""
+    if not FLATPAK_GAMING_FILTER.is_file() or not shutil.which("flatpak"):
+        return
+    rc, remotes_out, _ = run_cmd(["flatpak", "remotes", "--system", "--columns=name"], timeout=5)
+    existing = {line.strip() for line in remotes_out.splitlines() if line.strip()} if rc == 0 else set()
+    if "flathub" in existing:
+        run_cmd(["flatpak", "remote-modify", "--system", "--subset=verified", "flathub"], timeout=5)
+    if "flathub-gaming" not in existing:
+        run_cmd(
+            [
+                "flatpak", "remote-add", "--system", "--if-not-exists",
+                "--title=Flathub Gaming (Curated)",
+                f"--filter={FLATPAK_GAMING_FILTER}",
+                "flathub-gaming", "https://dl.flathub.org/repo/flathub.flatpakrepo",
+            ],
+            timeout=10,
+        )
+    else:
+        run_cmd(
+            ["flatpak", "remote-modify", "--system", f"--filter={FLATPAK_GAMING_FILTER}", "flathub-gaming"],
+            timeout=5,
+        )
+
+
 def trigger_flatpak_gl_sync_async():
     """Sync Flatpak NVIDIA GL runtime in background once per boot when NVIDIA activates."""
     marker = Path("/run/sourceless-flatpak-nv-synced")
@@ -878,6 +906,7 @@ def main():
     cmd = args[0] if args else "status-json"
 
     if cmd == "boot":
+        ensure_flatpak_gaming_remote()
         profile = build_and_apply_profile(is_boot=True, notify_on_change=False)
         print(f"[SourceLess HW] Boot probe complete: {profile['headline']} ({profile['active_gpu_driver']})")
         return 0
