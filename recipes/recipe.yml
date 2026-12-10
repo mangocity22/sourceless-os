@@ -72,6 +72,36 @@ modules:
         - xfsprogs
         - skopeo
         - podman
+        - vulkan-loader
+        - vulkan-loader.i686
+        - vulkan-tools
+        - mesa-dri-drivers
+        - mesa-dri-drivers.i686
+        - mesa-vulkan-drivers
+        - mesa-vulkan-drivers.i686
+        - libva-utils
+        - gamemode
+        - gamemode.i686
+        - gamescope
+        - mangohud
+        - mangohud.i686
+        - steam-devices
+        - switcheroo-control
+        - bolt
+        - thermald
+        - lm_sensors
+        - pciutils
+        - usbutils
+        - ethtool
+        - mokutil
+        - linux-firmware
+        - amd-ucode-firmware
+        - realtek-firmware
+        - alsa-sof-firmware
+        - alsa-ucm
+        - open-vm-tools-desktop
+        - qemu-guest-agent
+        - spice-vdagent
 
     remove:
       packages:
@@ -82,6 +112,11 @@ modules:
         - plasma-discover-packagekit
         - plasma-discover-offline-updates
         - PackageKit
+
+  # 1b. Pre-build signed NVIDIA Open Kernel Modules (RTX 2000-5000 / Khadas Mind Graphics) for on-demand loading
+  - type: akmods
+    base: main
+    nvidia-driver: nvidia-open
 
   # 2. Configure verified Flathub Flatpaks for all users and enable user-scope Flathub remote
   - type: default-flatpaks
@@ -114,6 +149,9 @@ modules:
         - sourceless-update-stage.timer
         - sourceless-update-apply.service
         - sourceless-boot-health.service
+        - sourceless-hw-boot.service
+        - switcheroo-control.service
+        - bolt.service
         - dev-shm.mount
         - cups.service
         - sddm.service
@@ -121,6 +159,11 @@ modules:
         - fedora-atomic-desktop-appstream-cache-refresh.service
         - flatpak-add-fedora-repos.service
         - plasmalogin.service
+        - nvidia-persistenced.service
+        - nvidia-powerd.service
+        - thermald.service
+        - vmtoolsd.service
+        - qemu-guest-agent.service
 
   # 6. Generate audio/theme assets, apply lockdown, purge upstream themes, and compile Control Center
   - type: script

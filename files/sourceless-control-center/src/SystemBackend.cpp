@@ -415,6 +415,7 @@ void SystemBackend::refreshGpuInfoAsync()
 void SystemBackend::scheduleStartupRefresh()
 {
     refreshGpuInfoAsync();
+    refreshHardware();
     refreshAudio();
     refreshDisplay();
     refreshNetwork();
@@ -3204,6 +3205,232 @@ void SystemBackend::rebootForUpdate()
 {
     notifyStatus(QStringLiteral("Restarting to install verified SourceLess OS update..."));
     runDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
+}
+
+// -----------------------------------------------------------------------------
+// 8c. HARDWARE, GPU DRIVERS & eGPU MANAGER (/usr/bin/sourceless-hw-manager)
+// -----------------------------------------------------------------------------
+void SystemBackend::refreshHardware()
+{
+    struct HwSnapshot {
+        bool valid = false;
+        QString status = QStringLiteral("optimal");
+        QString headline = QStringLiteral("Hardware profile ready");
+        QString primaryGpu;
+        QString activeDriver;
+        QString routingLabel;
+        QString routingMode = QStringLiteral("auto_dgpu");
+        bool dgpuPresent = false;
+        QString dgpuName;
+        bool egpuConnected = false;
+        bool nvidiaPresent = false;
+        bool nvidiaActive = false;
+        bool nvidiaMokRequired = false;
+        bool nvidiaMokEnrolled = false;
+        bool secureBootEnabled = false;
+        QString gamingSummary;
+        QStringList missingFirmware;
+        QVariantList devices;
+    };
+
+    runAsyncTask(
+        QStringLiteral("hwRefresh"),
+        [this]() {
+            HwSnapshot snap;
+            QByteArray raw;
+            QFile profFile(QStringLiteral("/var/lib/sourceless/hardware-profile.json"));
+            if (profFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                raw = profFile.readAll();
+            }
+            if (raw.trimmed().isEmpty() && QFileInfo::exists(QStringLiteral("/usr/bin/sourceless-hw-manager"))) {
+                raw = runCommandCancellable(QStringLiteral("/usr/bin/sourceless-hw-manager"),
+                    {QStringLiteral("status-json")}, 5000).toUtf8();
+            }
+            const QJsonDocument doc = QJsonDocument::fromJson(raw);
+            if (!doc.isObject()) {
+                return snap;
+            }
+            const QJsonObject obj = doc.object();
+            snap.valid = true;
+            snap.status = obj.value(QStringLiteral("status")).toString(QStringLiteral("optimal"));
+            snap.headline = obj.value(QStringLiteral("headline")).toString(QStringLiteral("Hardware profile active"));
+            snap.primaryGpu = obj.value(QStringLiteral("primary_gpu")).toString(m_gpuModel);
+            snap.activeDriver = obj.value(QStringLiteral("active_gpu_driver")).toString(QStringLiteral("Kernel Native"));
+            snap.routingLabel = obj.value(QStringLiteral("gpu_routing")).toString(QStringLiteral("Standard Graphics"));
+            snap.routingMode = obj.value(QStringLiteral("gpu_mode")).toString(QStringLiteral("auto_dgpu"));
+            snap.dgpuPresent = obj.value(QStringLiteral("dgpu_present")).toBool(false);
+            snap.dgpuName = obj.value(QStringLiteral("dgpu_name")).toString();
+            snap.egpuConnected = obj.value(QStringLiteral("egpu_connected")).toBool(false);
+            snap.nvidiaPresent = obj.value(QStringLiteral("nvidia_present")).toBool(false);
+            snap.nvidiaActive = obj.value(QStringLiteral("nvidia_active")).toBool(false);
+            snap.nvidiaMokRequired = obj.value(QStringLiteral("nvidia_mok_required")).toBool(false);
+            snap.nvidiaMokEnrolled = obj.value(QStringLiteral("nvidia_mok_enrolled")).toBool(false);
+            snap.secureBootEnabled = obj.value(QStringLiteral("secure_boot_enabled")).toBool(false);
+
+            const QJsonObject gaming = obj.value(QStringLiteral("gaming")).toObject();
+            QStringList gParts;
+            if (gaming.value(QStringLiteral("vulkan_ready")).toBool(false)) gParts << QStringLiteral("Vulkan");
+            if (gaming.value(QStringLiteral("gamemode_ready")).toBool(false)) gParts << QStringLiteral("GameMode");
+            if (gaming.value(QStringLiteral("gamescope_ready")).toBool(false)) gParts << QStringLiteral("Gamescope");
+            if (gaming.value(QStringLiteral("mangohud_ready")).toBool(false)) gParts << QStringLiteral("MangoHud");
+            snap.gamingSummary = gParts.isEmpty() ? QStringLiteral("Standard Desktop Graphics") : gParts.join(QStringLiteral(" • "));
+
+            const QJsonArray fwArr = obj.value(QStringLiteral("missing_firmware")).toArray();
+            for (const QJsonValue &v : fwArr) {
+                const QString item = v.toString().trimmed();
+                if (!item.isEmpty()) {
+                    snap.missingFirmware.append(item);
+                }
+            }
+
+            const QJsonArray devArr = obj.value(QStringLiteral("devices")).toArray();
+            for (const QJsonValue &v : devArr) {
+                const QJsonObject d = v.toObject();
+                QVariantMap m;
+                m[QStringLiteral("kind")] = d.value(QStringLiteral("kind")).toString();
+                m[QStringLiteral("name")] = d.value(QStringLiteral("name")).toString();
+                m[QStringLiteral("bdf")] = d.value(QStringLiteral("bdf")).toString();
+                m[QStringLiteral("driver")] = d.value(QStringLiteral("driver")).toString();
+                snap.devices.append(m);
+            }
+            return snap;
+        },
+        [this](HwSnapshot snap) {
+            if (!snap.valid) {
+                return;
+            }
+            m_hardwareStatus = std::move(snap.status);
+            m_hardwareHeadline = std::move(snap.headline);
+            if (!snap.primaryGpu.isEmpty()) {
+                m_primaryGpuName = std::move(snap.primaryGpu);
+            }
+            m_activeGpuDriver = std::move(snap.activeDriver);
+            m_gpuRoutingLabel = std::move(snap.routingLabel);
+            m_gpuRoutingMode = std::move(snap.routingMode);
+            m_dgpuPresent = snap.dgpuPresent;
+            m_dgpuName = std::move(snap.dgpuName);
+            m_egpuConnected = snap.egpuConnected;
+            m_nvidiaPresent = snap.nvidiaPresent;
+            m_nvidiaActive = snap.nvidiaActive;
+            m_nvidiaMokRequired = snap.nvidiaMokRequired;
+            m_nvidiaMokEnrolled = snap.nvidiaMokEnrolled;
+            m_secureBootEnabled = snap.secureBootEnabled;
+            m_gamingStackSummary = std::move(snap.gamingSummary);
+            m_missingFirmwareList = std::move(snap.missingFirmware);
+            m_hardwareDevices = std::move(snap.devices);
+            emit hardwareChanged();
+        });
+}
+
+void SystemBackend::rescanHardware()
+{
+    if (m_hwBusy || m_inflightTasks.contains(QStringLiteral("hwProbe"))) {
+        return;
+    }
+    m_hwBusy = true;
+    emit hardwareChanged();
+    notifyStatus(QStringLiteral("Scanning PCI/eGPU hardware and drivers..."));
+
+    runAsyncTask(
+        QStringLiteral("hwProbe"),
+        [this]() {
+            runCommandCancellable(QStringLiteral("sudo"),
+                {QStringLiteral("-n"), QStringLiteral("/usr/bin/sourceless-hw-manager"), QStringLiteral("probe")}, 18000);
+            return true;
+        },
+        [this](bool) {
+            m_hwBusy = false;
+            emit hardwareChanged();
+            refreshHardware();
+            refreshGpuInfoAsync();
+            notifyStatus(QStringLiteral("Hardware & driver scan complete"));
+        });
+}
+
+void SystemBackend::setGpuRoutingMode(const QString &mode)
+{
+    const QString clean = (mode == QStringLiteral("igpu_powersave"))
+        ? QStringLiteral("igpu_powersave")
+        : QStringLiteral("auto_dgpu");
+    if (m_hwBusy || m_inflightTasks.contains(QStringLiteral("hwMode"))) {
+        return;
+    }
+    m_hwBusy = true;
+    m_gpuRoutingMode = clean;
+    emit hardwareChanged();
+    notifyStatus(QStringLiteral("Updating GPU routing preference..."));
+
+    runAsyncTask(
+        QStringLiteral("hwMode"),
+        [this, clean]() {
+            return runCommandCancellable(QStringLiteral("sudo"),
+                {QStringLiteral("-n"), QStringLiteral("/usr/bin/sourceless-hw-manager"), QStringLiteral("set-gpu-mode"), clean}, 12000);
+        },
+        [this, clean](const QString &) {
+            m_hwBusy = false;
+            emit hardwareChanged();
+            refreshHardware();
+            notifyStatus(clean == QStringLiteral("auto_dgpu")
+                ? QStringLiteral("GPU preference set to Dedicated GPU (applied to newly launched apps)")
+                : QStringLiteral("GPU preference set to Integrated Power Saving"));
+        });
+}
+
+void SystemBackend::safeEjectEgpu(bool force)
+{
+    if (m_hwBusy || m_inflightTasks.contains(QStringLiteral("hwEject"))) {
+        return;
+    }
+    m_hwBusy = true;
+    emit hardwareChanged();
+    notifyStatus(QStringLiteral("Safely disconnecting external NVIDIA eGPU..."));
+
+    runAsyncTask(
+        QStringLiteral("hwEject"),
+        [this, force]() {
+            QStringList args = {QStringLiteral("-n"), QStringLiteral("/usr/bin/sourceless-hw-manager"), QStringLiteral("safe-eject-egpu")};
+            if (force) {
+                args << QStringLiteral("--force");
+            }
+            return runCommandCancellable(QStringLiteral("sudo"), args, 15000);
+        },
+        [this](const QString &out) {
+            m_hwBusy = false;
+            emit hardwareChanged();
+            refreshHardware();
+            const QJsonDocument doc = QJsonDocument::fromJson(out.toUtf8());
+            const QString msg = doc.isObject()
+                ? doc.object().value(QStringLiteral("message")).toString()
+                : QStringLiteral("eGPU disconnect request finished");
+            notifyStatus(msg.isEmpty() ? QStringLiteral("eGPU disconnect request finished") : msg);
+        });
+}
+
+void SystemBackend::enrollNvidiaMok()
+{
+    if (m_hwBusy || m_inflightTasks.contains(QStringLiteral("hwMok"))) {
+        return;
+    }
+    m_hwBusy = true;
+    emit hardwareChanged();
+    notifyStatus(QStringLiteral("Queueing signed NVIDIA Secure Boot MOK key..."));
+
+    runAsyncTask(
+        QStringLiteral("hwMok"),
+        [this]() {
+            return runCommandCancellable(QStringLiteral("sudo"),
+                {QStringLiteral("-n"), QStringLiteral("/usr/bin/sourceless-hw-manager"), QStringLiteral("enroll-mok")}, 12000);
+        },
+        [this](const QString &out) {
+            m_hwBusy = false;
+            emit hardwareChanged();
+            refreshHardware();
+            const QJsonDocument doc = QJsonDocument::fromJson(out.toUtf8());
+            const QString msg = doc.isObject()
+                ? doc.object().value(QStringLiteral("message")).toString()
+                : QStringLiteral("MOK enrollment request completed");
+            notifyStatus(msg.isEmpty() ? QStringLiteral("MOK enrollment request completed") : msg);
+        });
 }
 
 // -----------------------------------------------------------------------------

@@ -339,6 +339,13 @@ def build_playbook_steps(playbook_id, params):
             ("Vacuum Journal (>7d / >200M)", ["journalctl", "--vacuum-time=7d", "--vacuum-size=200M"]),
             ("Post-Cleanup Usage", ["df", "-h", "/", "/var", "/boot"]),
         ], None
+    if playbook_id == "hw_driver_audit":
+        return [
+            ("SourceLess Hardware Profile", ["sh", "-c", "/usr/bin/sourceless-hw-manager probe 2>/dev/null || /usr/bin/sourceless-hw-manager status-json"]),
+            ("GPU & Network Kernel Drivers", ["sh", "-c", "lspci -Dnnk | grep -A 3 -E 'VGA|3D|Display|Network|Ethernet|Audio'"]),
+            ("Vulkan Summary", ["sh", "-c", "vulkaninfo --summary 2>/dev/null | head -n 45 || echo 'vulkaninfo unavailable'"]),
+            ("Secure Boot & MOK State", ["sh", "-c", "mokutil --sb-state 2>/dev/null || true; cat /sys/kernel/security/lockdown 2>/dev/null || true"]),
+        ], None
 
     return None, f"Unsupported playbook '{playbook_id}'."
 
@@ -364,6 +371,7 @@ SUPPORTED_PLAYBOOKS = frozenset(
         "hw_usb_pci",
         "wifi_diag",
         "disk_cleanup",
+        "hw_driver_audit",
     }
 )
 

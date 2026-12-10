@@ -109,7 +109,10 @@ chown root:users /etc/sourceless 2>/dev/null || true
 chmod 775 /etc/sourceless 2>/dev/null || true
 
 chmod 755 /usr/bin/sourceless-autoupdate 2>/dev/null || true
-chmod 755 /usr/bin/sourceless-os-updater /usr/bin/sourceless-boot-health 2>/dev/null || true
+chmod 755 /usr/bin/sourceless-os-updater /usr/bin/sourceless-boot-health /usr/bin/sourceless-hw-manager 2>/dev/null || true
+chmod 644 /etc/modprobe.d/60-sourceless-nvidia-ondemand.conf /etc/sysctl.d/95-sourceless-gaming.conf /etc/udev/rules.d/90-sourceless-hw-watch.rules /etc/flatpak/sourceless-gaming.filter 2>/dev/null || true
+mkdir -p /var/lib/sourceless /etc/environment.d
+chmod 755 /var/lib/sourceless /etc/environment.d 2>/dev/null || true
 date -u +%s > /usr/lib/sourceless-build-epoch
 date -u +%Y.%m.%d-%H%M > /usr/lib/sourceless-version
 chmod 644 /usr/lib/sourceless-build-epoch /usr/lib/sourceless-version /etc/sourceless/update.conf /etc/sourceless/cosign.pub 2>/dev/null || true
@@ -184,6 +187,12 @@ rm -f /etc/flatpak/remotes.d/fedora*.flatpakrepo /usr/share/flatpak/remotes.d/fe
 systemctl mask flatpak-add-fedora-repos.service 2>/dev/null || true
 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
 flatpak remote-modify --system --subset=verified flathub 2>/dev/null || true
+if [ -f /etc/flatpak/sourceless-gaming.filter ]; then
+    flatpak remote-add --system --if-not-exists --title="Flathub Gaming (Curated)" \
+        --filter=/etc/flatpak/sourceless-gaming.filter \
+        flathub-gaming https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
+    flatpak remote-modify --system --filter=/etc/flatpak/sourceless-gaming.filter flathub-gaming 2>/dev/null || true
+fi
 
 chmod 755 /var/lib/flatpak 2>/dev/null || true
 
@@ -748,6 +757,12 @@ fi
 
 if command -v dracut >/dev/null 2>&1; then
     mkdir -p /var/tmp /tmp /etc/dracut.conf.d
+    # Prevent upstream NVIDIA dracut drop-ins from baking nvidia modules into initramfs (breaks undocked Khadas Mind boot)
+    for nv_conf in /etc/dracut.conf.d/*nvidia*.conf /usr/lib/dracut/dracut.conf.d/*nvidia*.conf; do
+        if [ -f "$nv_conf" ]; then
+            rm -f "$nv_conf" 2>/dev/null || true
+        fi
+    done
     for conf in /etc/dracut.conf.d/*.conf /usr/lib/dracut/dracut.conf.d/*.conf; do
         if [ -f "$conf" ] && grep -q "dmsquash-live\|pollcdrom" "$conf" 2>/dev/null; then
             sed -i 's/dmsquash-live-autooverlay//g; s/dmsquash-live//g; s/pollcdrom//g' "$conf" || true
@@ -756,14 +771,15 @@ if command -v dracut >/dev/null 2>&1; then
     cat << 'EOF' > /etc/dracut.conf.d/99-sourceless-live.conf
 add_dracutmodules+=" dmsquash-live dmsquash-live-autooverlay pollcdrom "
 add_drivers+=" squashfs overlay loop isofs sr_mod cdrom btrfs ext4 xfs vfat nvme "
+omit_drivers+=" nvidia nvidia_drm nvidia_modeset nvidia_uvm nouveau "
 hostonly="no"
 hostonly_cmdline="no"
 EOF
     for kver_dir in /usr/lib/modules/*; do
         if [ -d "$kver_dir" ] && [ -f "$kver_dir/vmlinuz" ]; then
             kver="$(basename "$kver_dir")"
-            echo "[Sourceless] Regenerating initramfs for $kver with dmsquash-live..."
-            dracut --no-hostonly --no-hostonly-cmdline --kver "$kver" --force --force-add "dmsquash-live dmsquash-live-autooverlay pollcdrom" --add-drivers "squashfs overlay loop isofs sr_mod cdrom btrfs ext4 xfs vfat nvme" "$kver_dir/initramfs.img" > /tmp/dracut.log 2>&1 || {
+            echo "[Sourceless] Regenerating initramfs for $kver with dmsquash-live (NVIDIA omitted for on-demand load)..."
+            dracut --no-hostonly --no-hostonly-cmdline --kver "$kver" --force --force-add "dmsquash-live dmsquash-live-autooverlay pollcdrom" --add-drivers "squashfs overlay loop isofs sr_mod cdrom btrfs ext4 xfs vfat nvme" --omit-drivers "nvidia nvidia_drm nvidia_modeset nvidia_uvm nouveau" "$kver_dir/initramfs.img" > /tmp/dracut.log 2>&1 || {
                 echo "[Sourceless] ERROR: dracut exited non-zero!"
                 tail -n 30 /tmp/dracut.log
                 exit 1

@@ -50,6 +50,26 @@ class SystemBackend : public QObject
     Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY systemUpdateChanged)
     Q_PROPERTY(bool updatePendingRestart READ updatePendingRestart NOTIFY systemUpdateChanged)
 
+    // 1c. Hardware, GPU Drivers & eGPU Manager
+    Q_PROPERTY(QString hardwareStatus READ hardwareStatus NOTIFY hardwareChanged)
+    Q_PROPERTY(QString hardwareHeadline READ hardwareHeadline NOTIFY hardwareChanged)
+    Q_PROPERTY(QString primaryGpuName READ primaryGpuName NOTIFY hardwareChanged)
+    Q_PROPERTY(QString activeGpuDriver READ activeGpuDriver NOTIFY hardwareChanged)
+    Q_PROPERTY(QString gpuRoutingLabel READ gpuRoutingLabel NOTIFY hardwareChanged)
+    Q_PROPERTY(QString gpuRoutingMode READ gpuRoutingMode NOTIFY hardwareChanged)
+    Q_PROPERTY(bool dgpuPresent READ dgpuPresent NOTIFY hardwareChanged)
+    Q_PROPERTY(QString dgpuName READ dgpuName NOTIFY hardwareChanged)
+    Q_PROPERTY(bool egpuConnected READ egpuConnected NOTIFY hardwareChanged)
+    Q_PROPERTY(bool nvidiaPresent READ nvidiaPresent NOTIFY hardwareChanged)
+    Q_PROPERTY(bool nvidiaActive READ nvidiaActive NOTIFY hardwareChanged)
+    Q_PROPERTY(bool nvidiaMokRequired READ nvidiaMokRequired NOTIFY hardwareChanged)
+    Q_PROPERTY(bool nvidiaMokEnrolled READ nvidiaMokEnrolled NOTIFY hardwareChanged)
+    Q_PROPERTY(bool secureBootEnabled READ secureBootEnabled NOTIFY hardwareChanged)
+    Q_PROPERTY(QString gamingStackSummary READ gamingStackSummary NOTIFY hardwareChanged)
+    Q_PROPERTY(QStringList missingFirmwareList READ missingFirmwareList NOTIFY hardwareChanged)
+    Q_PROPERTY(QVariantList hardwareDevices READ hardwareDevices NOTIFY hardwareChanged)
+    Q_PROPERTY(bool hwBusy READ hwBusy NOTIFY hardwareChanged)
+
     // 2. Audio
     Q_PROPERTY(int volume READ volume NOTIFY audioChanged)
     Q_PROPERTY(bool muted READ muted NOTIFY audioChanged)
@@ -196,6 +216,25 @@ public:
     int updateProgress() const { return m_updateProgress; }
     bool updateBusy() const { return m_updateBusy; }
     bool updatePendingRestart() const { return m_updatePendingRestart; }
+
+    QString hardwareStatus() const { return m_hardwareStatus; }
+    QString hardwareHeadline() const { return m_hardwareHeadline; }
+    QString primaryGpuName() const { return m_primaryGpuName; }
+    QString activeGpuDriver() const { return m_activeGpuDriver; }
+    QString gpuRoutingLabel() const { return m_gpuRoutingLabel; }
+    QString gpuRoutingMode() const { return m_gpuRoutingMode; }
+    bool dgpuPresent() const { return m_dgpuPresent; }
+    QString dgpuName() const { return m_dgpuName; }
+    bool egpuConnected() const { return m_egpuConnected; }
+    bool nvidiaPresent() const { return m_nvidiaPresent; }
+    bool nvidiaActive() const { return m_nvidiaActive; }
+    bool nvidiaMokRequired() const { return m_nvidiaMokRequired; }
+    bool nvidiaMokEnrolled() const { return m_nvidiaMokEnrolled; }
+    bool secureBootEnabled() const { return m_secureBootEnabled; }
+    QString gamingStackSummary() const { return m_gamingStackSummary; }
+    QStringList missingFirmwareList() const { return m_missingFirmwareList; }
+    QVariantList hardwareDevices() const { return m_hardwareDevices; }
+    bool hwBusy() const { return m_hwBusy; }
 
     int volume() const { return m_volume; }
     bool muted() const { return m_muted; }
@@ -415,6 +454,13 @@ public:
     Q_INVOKABLE void lockScreenSession();
     Q_INVOKABLE void logoutSession();
 
+    // Hardware, Drivers & eGPU Actions
+    Q_INVOKABLE void refreshHardware();
+    Q_INVOKABLE void rescanHardware();
+    Q_INVOKABLE void setGpuRoutingMode(const QString &mode);
+    Q_INVOKABLE void safeEjectEgpu(bool force = false);
+    Q_INVOKABLE void enrollNvidiaMok();
+
 signals:
     void systemInfoChanged();
     void audioChanged();
@@ -431,6 +477,7 @@ signals:
     void accessibilityChanged();
     void statusMessageChanged();
     void systemUpdateChanged();
+    void hardwareChanged();
 
 private:
     QString runCommand(const QString &program, const QStringList &args, int timeoutMs = 3000) const;
@@ -507,6 +554,25 @@ private:
     int m_updateProgress = 100;
     bool m_updateBusy = false;
     bool m_updatePendingRestart = false;
+
+    QString m_hardwareStatus = QStringLiteral("optimal");
+    QString m_hardwareHeadline = QStringLiteral("Detecting graphics & hardware profile...");
+    QString m_primaryGpuName = QStringLiteral("Detecting...");
+    QString m_activeGpuDriver = QStringLiteral("Detecting...");
+    QString m_gpuRoutingLabel = QStringLiteral("Auto");
+    QString m_gpuRoutingMode = QStringLiteral("auto_dgpu");
+    bool m_dgpuPresent = false;
+    QString m_dgpuName;
+    bool m_egpuConnected = false;
+    bool m_nvidiaPresent = false;
+    bool m_nvidiaActive = false;
+    bool m_nvidiaMokRequired = false;
+    bool m_nvidiaMokEnrolled = false;
+    bool m_secureBootEnabled = false;
+    QString m_gamingStackSummary = QStringLiteral("Checking Vulkan / GameMode...");
+    QStringList m_missingFirmwareList;
+    QVariantList m_hardwareDevices;
+    bool m_hwBusy = false;
 
     int m_volume = 70;
     bool m_muted = false;

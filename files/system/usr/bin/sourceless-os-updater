@@ -583,6 +583,7 @@ cmd_apply_on_shutdown() {
         --exclude='/sourceless/.oobe_completed' \
         --exclude='/sourceless/.tamper_detected' \
         --exclude='/sourceless/update.conf' \
+        --exclude='/sourceless/hw-config.json' \
         --exclude='/sddm.conf.d/99-*' \
         --exclude='/sudoers.d/99-liveuser' \
         --exclude='/ssh/ssh_host_*' \

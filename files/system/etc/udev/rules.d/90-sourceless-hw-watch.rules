@@ -1,0 +1,12 @@
+# /etc/udev/rules.d/90-sourceless-hw-watch.rules
+# React to PCI/eGPU, DRM display, Thunderbolt/USB4, and USB network hotplug events
+
+# Auto-authorize Thunderbolt / USB4 docks and external GPUs (e.g. Khadas Mind Graphics)
+ACTION=="add", SUBSYSTEM=="thunderbolt", ATTR{authorized}=="0", ATTR{authorized}="1"
+
+# Trigger SourceLess hardware manager whenever a GPU (PCI class 0x03xxxx) or DRM card is added/removed
+ACTION=="add|remove", SUBSYSTEM=="pci", ATTR{class}=="0x03*", TAG+="systemd", ENV{SYSTEMD_WANTS}="sourceless-hw-probe.service"
+ACTION=="add|remove", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", TAG+="systemd", ENV{SYSTEMD_WANTS}="sourceless-hw-probe.service"
+
+# Trigger hardware probe on USB network / Wi-Fi adapter hotplug
+ACTION=="add|remove", SUBSYSTEM=="net", ENV{ID_BUS}=="usb", TAG+="systemd", ENV{SYSTEMD_WANTS}="sourceless-hw-probe.service"

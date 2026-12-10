@@ -223,6 +223,8 @@ ApplicationWindow {
           keywords: "accessibility hearing visual bell flash screen system alert beep deaf sunet alerta vizuala auz" },
 
         // User Account (Page 9)
+        { title: "Hardware, GPU Drivers & eGPU Dock", subtitle: "System • Graphics & Drivers", pageIdx: 1, sectionKey: "hardware", iconName: "system",
+          keywords: "hardware gpu driver nvidia amd intel vulkan mesa gaming egpu khadas mind graphics undock eject mok secure boot prime dgpu" },
         { title: "User Profile, Name & Avatar", subtitle: "Account • Profile Settings", pageIdx: 9, sectionKey: "user-profile", iconName: "system",
           keywords: "user account profile avatar picture photo full name email cont utilizator profil poza nume" },
         { title: "Change Account Password & Lock Screen", subtitle: "Account • Security & Sign-in", pageIdx: 9, sectionKey: "user-password", iconName: "security-high",
@@ -247,6 +249,7 @@ ApplicationWindow {
             backend.refreshAudio()
             backend.refreshPower()
             backend.refreshSystemUpdate()
+            backend.refreshHardware()
         } else if (pageIdx === 2) {
             backend.refreshBluetooth()
             backend.refreshPrinters()
@@ -275,6 +278,7 @@ ApplicationWindow {
             "display": cardDisplay,
             "sound": cardSound,
             "power": cardPower,
+            "hardware": cardHardware,
             "about": cardAbout,
             "bluetooth": cardBluetooth,
             "printers": cardPrinters,
@@ -2195,6 +2199,245 @@ ApplicationWindow {
                                 ActionButton {
                                     labelText: "Clean Temp Cache"
                                     onTriggered: backend.clearUserCache()
+                                }
+                            }
+                        }
+
+                        // HARDWARE, GPU DRIVERS & eGPU DOCK MANAGER
+                        Label { text: "Hardware, Drivers & eGPU"; color: root.textMain; font.pixelSize: 16; font.bold: true }
+
+                        SettingCard {
+                            id: cardHardware
+                            sectionKey: "hardware"
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+
+                                CyberIcon { iconName: "system"; width: 26; height: 26 }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: backend ? backend.hardwareHeadline : "Hardware profile ready"
+                                        color: root.textMain
+                                        font.pixelSize: 14
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: backend
+                                            ? ("Primary GPU: " + backend.primaryGpuName + "  •  Driver: " + backend.activeGpuDriver + "  •  Gaming: " + backend.gamingStackSummary)
+                                            : "Automatic driver and Vulkan detection active"
+                                        color: root.textMuted
+                                        font.pixelSize: 12
+                                    }
+                                }
+
+                                Rectangle {
+                                    radius: 8
+                                    implicitHeight: 26
+                                    implicitWidth: hwStatusBadge.implicitWidth + 18
+                                    color: {
+                                        if (!backend || backend.hardwareStatus === "optimal")
+                                            return Qt.rgba(root.statusGreen.r, root.statusGreen.g, root.statusGreen.b, 0.18)
+                                        if (backend.hardwareStatus === "mok_required")
+                                            return Qt.rgba(root.statusAmber.r, root.statusAmber.g, root.statusAmber.b, 0.22)
+                                        return Qt.rgba(root.statusAmber.r, root.statusAmber.g, root.statusAmber.b, 0.18)
+                                    }
+                                    border.width: 1
+                                    border.color: (!backend || backend.hardwareStatus === "optimal") ? root.statusGreen : root.statusAmber
+
+                                    Label {
+                                        id: hwStatusBadge
+                                        anchors.centerIn: parent
+                                        text: (!backend || backend.hardwareStatus === "optimal")
+                                            ? "Optimal"
+                                            : (backend.hardwareStatus === "mok_required" ? "MOK Required" : "Notice")
+                                        color: (!backend || backend.hardwareStatus === "optimal") ? root.statusGreen : root.statusAmber
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                    }
+                                }
+                            }
+
+                            // Conditional Secure Boot MOK enrollment prompt for signed NVIDIA driver
+                            Rectangle {
+                                visible: backend ? backend.nvidiaMokRequired : false
+                                Layout.fillWidth: true
+                                implicitHeight: mokBannerLayout.implicitHeight + 22
+                                radius: 10
+                                color: Qt.rgba(root.statusAmber.r, root.statusAmber.g, root.statusAmber.b, 0.14)
+                                border.color: root.statusAmber
+                                border.width: 1
+
+                                RowLayout {
+                                    id: mokBannerLayout
+                                    anchors.fill: parent
+                                    anchors.margins: 11
+                                    spacing: 12
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 3
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            text: "NVIDIA GPU Detected — One-Time Secure Boot Authorization Required"
+                                            color: root.statusAmber
+                                            font.pixelSize: 13
+                                            font.bold: true
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            text: (backend && backend.secureBootEnabled)
+                                                ? "Kernel Lockdown keeps your system protected. Authorize the signed NVIDIA MOK key once (password: sourceless on the blue MOK screen after restart)."
+                                                : "Secure Boot is currently OFF in UEFI BIOS. Enable Secure Boot in BIOS, then click Authorize NVIDIA Driver to enroll the signed MOK key."
+                                            color: root.textMain
+                                            font.pixelSize: 12
+                                        }
+                                    }
+
+                                    ActionButton {
+                                        labelText: backend && backend.hwBusy ? "Working..." : "Authorize NVIDIA (MOK)"
+                                        primary: true
+                                        enabled: backend ? !backend.hwBusy : true
+                                        onTriggered: backend.enrollNvidiaMok()
+                                    }
+                                }
+                            }
+
+                            // Conditional missing firmware warning
+                            Rectangle {
+                                visible: backend ? (backend.missingFirmwareList.length > 0) : false
+                                Layout.fillWidth: true
+                                implicitHeight: fwWarnCol.implicitHeight + 18
+                                radius: 8
+                                color: Qt.rgba(root.statusAmber.r, root.statusAmber.g, root.statusAmber.b, 0.12)
+                                border.color: Qt.rgba(root.statusAmber.r, root.statusAmber.g, root.statusAmber.b, 0.5)
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: fwWarnCol
+                                    anchors.fill: parent
+                                    anchors.margins: 9
+                                    spacing: 4
+                                    Label {
+                                        text: "Hardware / Firmware Notices"
+                                        color: root.statusAmber
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+                                    Repeater {
+                                        model: backend ? backend.missingFirmwareList : []
+                                        delegate: Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            text: "• " + modelData
+                                            color: root.textMain
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: root.borderSubtle }
+
+                            // GPU Routing Preference (Automatic dGPU forcing for MUX-less / eGPU setups)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label { text: "Graphics Routing Preference"; color: root.textMain; font.pixelSize: 14; font.bold: true }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: "Automatically route Vulkan, Proton, and 3D games to the dedicated / external GPU whenever connected"
+                                        color: root.textMuted
+                                        font.pixelSize: 12
+                                    }
+                                }
+                                WinComboBox {
+                                    id: gpuRoutingCombo
+                                    readonly property var modeValues: ["auto_dgpu", "igpu_powersave"]
+                                    model: ["Auto — Prefer Dedicated GPU", "Power Saving — Prefer Integrated GPU"]
+                                    currentIndex: (backend && backend.gpuRoutingMode === "igpu_powersave") ? 1 : 0
+                                    onActivated: function(index) {
+                                        if (backend && modeValues[index] !== undefined) {
+                                            backend.setGpuRoutingMode(modeValues[index])
+                                        }
+                                    }
+                                }
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                ActionButton {
+                                    labelText: backend && backend.hwBusy ? "Scanning..." : "Rescan Hardware"
+                                    primary: backend ? !backend.nvidiaMokRequired : true
+                                    enabled: backend ? !backend.hwBusy : true
+                                    onTriggered: backend.rescanHardware()
+                                }
+
+                                ActionButton {
+                                    visible: backend ? backend.egpuConnected : false
+                                    labelText: "Safely Undock eGPU"
+                                    danger: true
+                                    enabled: backend ? !backend.hwBusy : true
+                                    onTriggered: backend.safeEjectEgpu(false)
+                                }
+                            }
+
+                            // Detected PCI Hardware Summary (GPU / Network / Audio)
+                            ColumnLayout {
+                                visible: backend ? (backend.hardwareDevices.length > 0) : false
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Rectangle { Layout.fillWidth: true; height: 1; color: root.borderSubtle }
+
+                                Label {
+                                    text: "Detected Graphics, Network & Audio Controllers"
+                                    color: root.textMuted
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+
+                                Repeater {
+                                    model: backend ? backend.hardwareDevices : []
+                                    delegate: RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+                                        Label {
+                                            text: modelData.kind
+                                            color: root.brandHighlight
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            Layout.preferredWidth: 58
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.name
+                                            color: root.textMain
+                                            font.pixelSize: 12
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            text: modelData.driver
+                                            color: modelData.driver === "unbound" ? root.statusAmber : root.statusGreen
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                        }
+                                    }
                                 }
                             }
                         }

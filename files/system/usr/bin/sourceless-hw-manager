@@ -1,0 +1,932 @@
+#!/usr/bin/env python3
+"""SourceLess OS Automatic Hardware, Driver, Gaming & eGPU Manager.
+
+Manages on-demand NVIDIA open kernel module loading (preventing undocked
+Khadas Mind boot loops), Secure Boot MOK verification, automatic dGPU routing
+for Vulkan/OpenGL/Proton/Wayland (solving MUX-less hybrid GPU issues), AMD &
+Intel native graphics configuration, selective VM/CPU services, missing
+firmware diagnostics, and safe PCIe/Mind Link eGPU ejection.
+"""
+
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE_DIR = Path("/var/lib/sourceless")
+PROFILE_PATH = STATE_DIR / "hardware-profile.json"
+CONFIG_PATH = Path("/etc/sourceless/hw-config.json")
+ENV_CONF_PATH = Path("/etc/environment.d/60-sourceless-gpu.conf")
+PROFILE_SH_PATH = Path("/etc/profile.d/sourceless-gpu.sh")
+MOK_CERT_CANDIDATES = (
+    "/etc/pki/akmods/certs/public_key.der",
+    "/usr/share/ublue-os/akmods/public_key.der",
+)
+MOK_ENROLL_PASSWORD = "sourceless"
+
+MANAGED_GPU_ENV_KEYS = (
+    "__NV_PRIME_RENDER_OFFLOAD",
+    "__NV_PRIME_RENDER_OFFLOAD_PROVIDER",
+    "__GLX_VENDOR_LIBRARY_NAME",
+    "VK_LOADER_DRIVERS_SELECT",
+    "MESA_VK_DEVICE_SELECT",
+    "DRI_PRIME",
+    "LIBVA_DRIVER_NAME",
+    "KWIN_DRM_DEVICES",
+)
+
+VENDOR_MAP = {
+    "10de": "nvidia",
+    "1002": "amd",
+    "8086": "intel",
+    "15ad": "vmware",
+    "1af4": "virtio",
+    "1b36": "qxl",
+    "80ee": "virtualbox",
+}
+
+GPU_CLASSES = {"0300", "0302", "0380"}
+NET_CLASSES = {"0200", "0280"}
+AUDIO_CLASSES = {"0401", "0403"}
+
+
+def run_cmd(args, timeout=8, input_text=None):
+    """Run an external command safely without a shell."""
+    try:
+        proc = subprocess.run(
+            args,
+            input=input_text,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, "", str(exc)
+
+
+def parse_lspci_devices(lspci_text):
+    """Parse `lspci -Dnnk` output into structured PCI device dictionaries."""
+    devices = []
+    current = None
+    header_re = re.compile(
+        r"^([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F])\s+"
+        r"(.+?)\s+\[([0-9a-fA-F]{4})\]:\s+(.+?)\s+\[([0-9a-fA-F]{4}):([0-9a-fA-F]{4})\]"
+    )
+    for raw_line in (lspci_text or "").splitlines():
+        if not raw_line.strip():
+            continue
+        if not raw_line[0].isspace():
+            m = header_re.match(raw_line.strip())
+            if m:
+                bdf = m.group(1).lower()
+                pci_class = m.group(3).lower()
+                vendor_id = m.group(5).lower()
+                device_id = m.group(6).lower()
+                current = {
+                    "bdf": bdf,
+                    "class_label": m.group(2).strip(),
+                    "pci_class": pci_class,
+                    "name": re.sub(r"\s+\(rev\s+[0-9a-fA-F]+\)$", "", m.group(4).strip()),
+                    "vendor_id": vendor_id,
+                    "device_id": device_id,
+                    "vendor": VENDOR_MAP.get(vendor_id, "other"),
+                    "driver_in_use": "",
+                    "kernel_modules": [],
+                }
+                devices.append(current)
+            else:
+                current = None
+        elif current is not None:
+            stripped = raw_line.strip()
+            if stripped.startswith("Kernel driver in use:"):
+                current["driver_in_use"] = stripped.split(":", 1)[1].strip()
+            elif stripped.startswith("Kernel modules:"):
+                mods = [x.strip() for x in stripped.split(":", 1)[1].split(",") if x.strip()]
+                current["kernel_modules"] = mods
+    return devices
+
+
+def detect_sysfs_gpu_flags(bdf):
+    """Inspect sysfs hints for boot_vga and external/removable PCIe (Mind Link / USB4)."""
+    dev_path = Path(f"/sys/bus/pci/devices/{bdf}")
+    boot_vga = False
+    is_external = False
+    try:
+        bv_file = dev_path / "boot_vga"
+        if bv_file.is_file():
+            boot_vga = bv_file.read_text(encoding="utf-8", errors="ignore").strip() == "1"
+    except OSError:
+        pass
+    try:
+        rem_file = dev_path / "removable"
+        if rem_file.is_file() and rem_file.read_text(encoding="utf-8", errors="ignore").strip() == "removable":
+            is_external = True
+    except OSError:
+        pass
+    try:
+        real_path = str(dev_path.resolve())
+        if "thunderbolt" in real_path or "usb4" in real_path:
+            is_external = True
+    except OSError:
+        pass
+    return boot_vga, is_external
+
+
+def read_dmi_product():
+    """Read board/product identifiers from DMI to recognize Khadas Mind platforms."""
+    parts = []
+    for fname in ("product_name", "board_name", "sys_vendor", "board_vendor"):
+        p = Path("/sys/class/dmi/id") / fname
+        try:
+            if p.is_file():
+                val = p.read_text(encoding="utf-8", errors="ignore").strip()
+                if val:
+                    parts.append(val)
+        except OSError:
+            pass
+    return " ".join(parts)
+
+
+def classify_gpus(devices, sysfs_flags=None, product_hint=""):
+    """Classify detected GPU PCI devices into (igpus, dgpus).
+
+    `sysfs_flags` is an optional dict {bdf: (boot_vga, is_external)} used for
+    deterministic unit testing and live sysfs probing.
+    """
+    gpus = [dict(d) for d in devices if d.get("pci_class") in GPU_CLASSES]
+    if not gpus:
+        return [], []
+
+    is_khadas = "khadas" in (product_hint or "").lower() or "mind" in (product_hint or "").lower()
+    has_intel_igpu = any(g["vendor"] == "intel" and g["bdf"].startswith("0000:00:") for g in gpus)
+    amd_gpus = [g for g in gpus if g["vendor"] == "amd"]
+    intel_gpus = [g for g in gpus if g["vendor"] == "intel"]
+
+    igpus = []
+    dgpus = []
+    for g in gpus:
+        bdf = g["bdf"]
+        if sysfs_flags and bdf in sysfs_flags:
+            boot_vga, is_external = sysfs_flags[bdf]
+        else:
+            boot_vga, is_external = detect_sysfs_gpu_flags(bdf)
+
+        g["boot_vga"] = boot_vga
+        g["is_external"] = is_external
+
+        vendor = g["vendor"]
+        is_discrete = False
+        if vendor == "nvidia":
+            is_discrete = True
+            if is_khadas or (has_intel_igpu and not bdf.startswith("0000:00:")):
+                # On Khadas Mind (Intel iGPU + Mind Link / USB4 NVIDIA), treat external NVIDIA as eGPU
+                if is_khadas:
+                    g["is_external"] = True
+        elif vendor == "amd":
+            if has_intel_igpu:
+                is_discrete = True
+            elif len(amd_gpus) > 1:
+                # Root bus 0000:00:* is integrated APU; higher PCI bus is discrete Radeon RX
+                is_discrete = not bdf.startswith("0000:00:")
+            else:
+                # Single AMD GPU: treat dedicated desktop cards on non-root bus as discrete only when paired;
+                # standalone single GPU works natively without PRIME overrides.
+                is_discrete = False
+        elif vendor == "intel":
+            if len(intel_gpus) > 1 and not bdf.startswith("0000:00:"):
+                is_discrete = True
+            else:
+                is_discrete = False
+        else:
+            is_discrete = False
+
+        g["is_discrete"] = is_discrete
+        if is_discrete:
+            dgpus.append(g)
+        else:
+            igpus.append(g)
+
+    # Sort dGPUs preferring NVIDIA, then AMD, then Intel Arc
+    prio = {"nvidia": 0, "amd": 1, "intel": 2}
+    dgpus.sort(key=lambda item: (prio.get(item["vendor"], 9), item["bdf"]))
+    return igpus, dgpus
+
+
+def detect_drm_map(gpus):
+    """Map PCI BDF -> DRM by-path device node and connected display outputs."""
+    result = {}
+    for g in gpus:
+        bdf = g["bdf"]
+        by_path = f"/dev/dri/by-path/pci-{bdf}-card"
+        connected = []
+        drm_dir = Path(f"/sys/bus/pci/devices/{bdf}/drm")
+        if drm_dir.is_dir():
+            for card_dir in sorted(drm_dir.glob("card[0-9]*")):
+                if "-" in card_dir.name:
+                    continue
+                for conn_dir in sorted(card_dir.glob(f"{card_dir.name}-*")):
+                    status_file = conn_dir / "status"
+                    try:
+                        if status_file.is_file() and status_file.read_text(encoding="utf-8", errors="ignore").strip() == "connected":
+                            connected.append(conn_dir.name)
+                    except OSError:
+                        pass
+        result[bdf] = {
+            "by_path": by_path if os.path.exists(by_path) else "",
+            "connected_outputs": connected,
+        }
+    return result
+
+
+def compute_gpu_env(igpus, dgpus, gpu_mode="auto_dgpu", drm_map=None, nvidia_active=False):
+    """Compute Wayland/Vulkan/OpenGL/VA-API environment variables for optimal GPU routing."""
+    drm_map = drm_map or {}
+    env = {}
+    mode = gpu_mode if gpu_mode in ("auto_dgpu", "igpu_powersave") else "auto_dgpu"
+    igpu = igpus[0] if igpus else None
+    dgpu = dgpus[0] if dgpus else None
+
+    def set_kwin_order(primary_gpu, secondary_gpu):
+        if not primary_gpu or not secondary_gpu:
+            return
+        p_path = (drm_map.get(primary_gpu["bdf"]) or {}).get("by_path") or ""
+        s_path = (drm_map.get(secondary_gpu["bdf"]) or {}).get("by_path") or ""
+        if p_path and s_path:
+            env["KWIN_DRM_DEVICES"] = f"{p_path}:{s_path}"
+
+    # Determine whether we have an active usable dGPU
+    usable_dgpu = None
+    if dgpu is not None:
+        if dgpu["vendor"] == "nvidia":
+            if nvidia_active:
+                usable_dgpu = dgpu
+        else:
+            usable_dgpu = dgpu
+
+    if mode == "auto_dgpu" and usable_dgpu is not None:
+        d_vendor = usable_dgpu["vendor"]
+        d_bdf = usable_dgpu["bdf"]
+        d_connected = bool((drm_map.get(d_bdf) or {}).get("connected_outputs"))
+
+        if d_vendor == "nvidia":
+            env["__NV_PRIME_RENDER_OFFLOAD"] = "1"
+            env["__NV_PRIME_RENDER_OFFLOAD_PROVIDER"] = "NVIDIA-G0"
+            env["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia"
+            env["VK_LOADER_DRIVERS_SELECT"] = "nvidia*"
+            if igpu:
+                if d_connected:
+                    set_kwin_order(usable_dgpu, igpu)
+                    routing = "Direct dGPU (NVIDIA Primary + Vulkan/OpenGL Forced)"
+                else:
+                    set_kwin_order(igpu, usable_dgpu)
+                    routing = "Hybrid PRIME Offload (iGPU Display -> NVIDIA RTX Forced)"
+                if igpu["vendor"] == "intel":
+                    env["LIBVA_DRIVER_NAME"] = "iHD"
+                elif igpu["vendor"] == "amd":
+                    env["LIBVA_DRIVER_NAME"] = "radeonsi"
+            else:
+                routing = "Dedicated NVIDIA RTX Active"
+            return env, routing, usable_dgpu["name"]
+
+        if d_vendor == "amd":
+            pci_token = "pci-" + d_bdf.replace(":", "_").replace(".", "_")
+            env["DRI_PRIME"] = pci_token
+            env["LIBVA_DRIVER_NAME"] = "radeonsi"
+            if igpu and igpu["vendor"] == "amd":
+                env["MESA_VK_DEVICE_SELECT"] = f"{usable_dgpu['vendor_id']}:{usable_dgpu['device_id']}!"
+            else:
+                env["VK_LOADER_DRIVERS_SELECT"] = "radeon*"
+            if igpu:
+                if d_connected:
+                    set_kwin_order(usable_dgpu, igpu)
+                    routing = "Direct dGPU (AMD Radeon Primary + Vulkan/OpenGL Forced)"
+                else:
+                    set_kwin_order(igpu, usable_dgpu)
+                    routing = "Hybrid PRIME Offload (iGPU Display -> AMD Radeon Forced)"
+            else:
+                routing = "Dedicated AMD Radeon Active"
+            return env, routing, usable_dgpu["name"]
+
+        if d_vendor == "intel":
+            pci_token = "pci-" + d_bdf.replace(":", "_").replace(".", "_")
+            env["DRI_PRIME"] = pci_token
+            env["MESA_VK_DEVICE_SELECT"] = f"{usable_dgpu['vendor_id']}:{usable_dgpu['device_id']}!"
+            env["LIBVA_DRIVER_NAME"] = "iHD"
+            if igpu:
+                set_kwin_order(usable_dgpu if d_connected else igpu, igpu if d_connected else usable_dgpu)
+            return env, "Dedicated Intel Arc GPU Forced", usable_dgpu["name"]
+
+    # Power-saving iGPU mode, standalone iGPU, AMD/Intel single GPU, NVIDIA waiting on MOK, or VM
+    primary = igpu or dgpu
+    if primary is None:
+        return env, "Standard Graphics", "Unknown GPU"
+
+    if primary["vendor"] == "intel":
+        env["LIBVA_DRIVER_NAME"] = "iHD"
+        if mode == "igpu_powersave" and usable_dgpu is not None:
+            env["VK_LOADER_DRIVERS_SELECT"] = "intel*"
+            set_kwin_order(primary, usable_dgpu)
+            return env, "Power Saving (Intel iGPU Preferred)", primary["name"]
+        return env, "Native Intel Graphics (Mesa ANV + iHD)", primary["name"]
+
+    if primary["vendor"] == "amd":
+        env["LIBVA_DRIVER_NAME"] = "radeonsi"
+        if mode == "igpu_powersave" and usable_dgpu is not None:
+            env["MESA_VK_DEVICE_SELECT"] = f"{primary['vendor_id']}:{primary['device_id']}!"
+            set_kwin_order(primary, usable_dgpu)
+            return env, "Power Saving (AMD iGPU Preferred)", primary["name"]
+        return env, "Native AMD Radeon Graphics (Mesa RADV + VA-API)", primary["name"]
+
+    if primary["vendor"] in ("vmware", "virtio", "qxl", "virtualbox"):
+        return env, f"Virtual GPU ({primary['vendor'].upper()})", primary["name"]
+
+    return env, "Standard Graphics", primary["name"]
+
+
+def load_hw_config():
+    """Load persisted user hardware preferences."""
+    cfg = {"gpu_mode": "auto_dgpu"}
+    try:
+        if CONFIG_PATH.is_file():
+            loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("gpu_mode") in ("auto_dgpu", "igpu_powersave"):
+                cfg["gpu_mode"] = loaded["gpu_mode"]
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_hw_config(cfg):
+    """Persist user hardware preferences safely."""
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def find_mok_cert():
+    for path in MOK_CERT_CANDIDATES:
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def check_security_and_mok():
+    """Inspect Secure Boot state, kernel lockdown mode, and akmods MOK enrollment."""
+    lockdown_enforced = False
+    try:
+        ld_path = Path("/sys/kernel/security/lockdown")
+        if ld_path.is_file():
+            ld_txt = ld_path.read_text(encoding="utf-8", errors="ignore")
+            lockdown_enforced = ("[integrity]" in ld_txt) or ("[confidentiality]" in ld_txt)
+    except OSError:
+        pass
+
+    sb_enabled = False
+    rc, sb_out, _ = run_cmd(["mokutil", "--sb-state"], timeout=4)
+    if rc == 0 and "SecureBoot enabled" in sb_out:
+        sb_enabled = True
+
+    cert_path = find_mok_cert()
+    mok_enrolled = False
+    if cert_path:
+        rc_t, out_t, err_t = run_cmd(["mokutil", "--test-key", cert_path], timeout=4)
+        combined = f"{out_t}\n{err_t}".lower()
+        if "already enrolled" in combined:
+            mok_enrolled = True
+        elif rc_t != 0 and "not enrolled" not in combined and not sb_enabled:
+            mok_enrolled = False
+
+    return {
+        "lockdown_enforced": lockdown_enforced,
+        "secure_boot_enabled": sb_enabled,
+        "mok_cert_path": cert_path,
+        "mok_enrolled": mok_enrolled,
+    }
+
+
+def is_nvidia_module_loaded():
+    return Path("/sys/module/nvidia").is_dir()
+
+
+def load_nvidia_modules():
+    """Explicitly load signed NVIDIA open kernel modules on demand."""
+    if is_nvidia_module_loaded():
+        return True, ""
+    for mod in ("nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"):
+        rc, _, err = run_cmd(["modprobe", mod], timeout=12)
+        if rc != 0:
+            return False, err or f"modprobe {mod} failed (exit {rc})"
+    return is_nvidia_module_loaded(), ""
+
+
+def manage_nvidia_services(active):
+    for svc in ("nvidia-persistenced.service", "nvidia-powerd.service"):
+        if active:
+            run_cmd(["systemctl", "start", svc], timeout=6)
+        else:
+            run_cmd(["systemctl", "stop", svc], timeout=6)
+
+
+def detect_virtualization():
+    rc, out, _ = run_cmd(["systemd-detect-virt"], timeout=3)
+    virt = out.strip().lower() if rc == 0 else "none"
+    return virt if virt and virt != "none" else "none"
+
+
+def detect_cpu_vendor():
+    try:
+        txt = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
+        if "GenuineIntel" in txt:
+            return "intel"
+        if "AuthenticAMD" in txt:
+            return "amd"
+    except OSError:
+        pass
+    return "unknown"
+
+
+def manage_platform_services(cpu_vendor, virt):
+    """Enable only services matching the live physical or virtual hardware."""
+    if virt == "none":
+        if cpu_vendor == "intel":
+            run_cmd(["systemctl", "start", "thermald.service"], timeout=5)
+        run_cmd(["systemctl", "stop", "vmtoolsd.service"], timeout=4)
+        run_cmd(["systemctl", "stop", "qemu-guest-agent.service"], timeout=4)
+    elif virt == "vmware":
+        run_cmd(["systemctl", "start", "vmtoolsd.service"], timeout=5)
+    elif virt in ("kvm", "qemu"):
+        run_cmd(["systemctl", "start", "qemu-guest-agent.service"], timeout=5)
+
+
+def write_gpu_env_files(env_dict):
+    """Write systemd user environment.d and login profile.d drop-ins atomically."""
+    ENV_CONF_PATH.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Auto-generated by /usr/bin/sourceless-hw-manager — do not edit manually.",
+    ]
+    sh_lines = [
+        "# Auto-generated by /usr/bin/sourceless-hw-manager — do not edit manually.",
+    ]
+    for key in MANAGED_GPU_ENV_KEYS:
+        if key in env_dict and env_dict[key]:
+            val = str(env_dict[key])
+            lines.append(f"{key}={val}")
+            sh_lines.append(f'export {key}="{val}"')
+
+    tmp_env = ENV_CONF_PATH.with_suffix(".conf.tmp")
+    tmp_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(tmp_env, 0o644)
+    os.replace(tmp_env, ENV_CONF_PATH)
+
+    PROFILE_SH_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_sh = PROFILE_SH_PATH.with_suffix(".sh.tmp")
+    tmp_sh.write_text("\n".join(sh_lines) + "\n", encoding="utf-8")
+    os.chmod(tmp_sh, 0o644)
+    os.replace(tmp_sh, PROFILE_SH_PATH)
+
+
+def sync_active_user_environments(env_dict):
+    """Propagate updated GPU routing variables to active desktop user sessions."""
+    for uid_dir in sorted(glob.glob("/run/user/*")):
+        base = os.path.basename(uid_dir)
+        if not base.isdigit() or int(base) < 1000:
+            continue
+        bus = os.path.join(uid_dir, "bus")
+        if not os.path.exists(bus):
+            continue
+        rc_u, uname, _ = run_cmd(["id", "-nu", base], timeout=3)
+        if rc_u != 0 or not uname or uname in ("liveuser", "sourceless-setup", "nobody"):
+            continue
+        unset_keys = [k for k in MANAGED_GPU_ENV_KEYS if k not in env_dict]
+        base_cmd = [
+            "runuser", "-u", uname, "--", "env",
+            f"XDG_RUNTIME_DIR={uid_dir}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
+        ]
+        if unset_keys:
+            run_cmd(base_cmd + ["systemctl", "--user", "unset-environment"] + unset_keys, timeout=4)
+        set_pairs = [f"{k}={env_dict[k]}" for k in MANAGED_GPU_ENV_KEYS if k in env_dict]
+        if set_pairs:
+            run_cmd(base_cmd + ["systemctl", "--user", "set-environment"] + set_pairs, timeout=4)
+
+
+def notify_desktop_users(title, body, urgency="normal"):
+    for uid_dir in sorted(glob.glob("/run/user/*")):
+        base = os.path.basename(uid_dir)
+        if not base.isdigit() or int(base) < 1000:
+            continue
+        bus = os.path.join(uid_dir, "bus")
+        if not os.path.exists(bus):
+            continue
+        rc_u, uname, _ = run_cmd(["id", "-nu", base], timeout=3)
+        if rc_u != 0 or not uname or uname in ("liveuser", "sourceless-setup", "nobody"):
+            continue
+        run_cmd(
+            [
+                "runuser", "-u", uname, "--", "env",
+                f"XDG_RUNTIME_DIR={uid_dir}",
+                f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
+                "/usr/bin/notify-send", "-u", urgency,
+                "-a", "SourceLess Hardware Manager", "-i", "sourceless-logo",
+                title, body,
+            ],
+            timeout=4,
+        )
+
+
+def detect_missing_firmware(devices):
+    """Detect missing kernel firmware errors from dmesg and unbound critical PCI devices."""
+    issues = []
+    rc, dmesg_out, _ = run_cmd(["dmesg", "--level=err,warn"], timeout=4)
+    if rc == 0 and dmesg_out:
+        seen = set()
+        for line in dmesg_out.splitlines():
+            m = re.search(r"Direct firmware load for ([^\s]+) failed", line)
+            if m:
+                fw = m.group(1).strip()
+                if fw not in seen:
+                    seen.add(fw)
+                    issues.append(f"Missing firmware: {fw}")
+    for d in devices:
+        if d["pci_class"] in (GPU_CLASSES | NET_CLASSES | AUDIO_CLASSES) and not d["driver_in_use"]:
+            # Ignore uninitialized NVIDIA when intentionally dormant/MOK pending
+            if d["vendor"] == "nvidia":
+                continue
+            issues.append(f"No active driver: {d['name']} ({d['bdf']})")
+    return issues[:12]
+
+
+def probe_gaming_stack():
+    vulkan_ready = bool(shutil.which("vulkaninfo")) and bool(
+        glob.glob("/usr/share/vulkan/icd.d/*.json")
+    )
+    gamemode_ready = bool(shutil.which("gamemoded"))
+    gamescope_ready = bool(shutil.which("gamescope"))
+    mangohud_ready = bool(shutil.which("mangohud"))
+    return {
+        "vulkan_ready": vulkan_ready,
+        "gamemode_ready": gamemode_ready,
+        "gamescope_ready": gamescope_ready,
+        "mangohud_ready": mangohud_ready,
+    }
+
+
+def trigger_flatpak_gl_sync_async():
+    """Sync Flatpak NVIDIA GL runtime in background once per boot when NVIDIA activates."""
+    marker = Path("/run/sourceless-flatpak-nv-synced")
+    if marker.exists() or not shutil.which("flatpak"):
+        return
+    try:
+        marker.write_text("1\n", encoding="utf-8")
+        subprocess.Popen(
+            ["flatpak", "update", "--system", "-y", "--noninteractive", "--appstream"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        subprocess.Popen(
+            ["flatpak", "update", "--system", "-y", "--noninteractive"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
+
+
+def build_and_apply_profile(is_boot=False, notify_on_change=False):
+    """Run full hardware probe, conditional NVIDIA loading, GPU routing, and profile save."""
+    cfg = load_hw_config()
+    gpu_mode = cfg.get("gpu_mode", "auto_dgpu")
+    prev_profile = {}
+    try:
+        if PROFILE_PATH.is_file():
+            prev_profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        prev_profile = {}
+
+    _, lspci_out, _ = run_cmd(["lspci", "-Dnnk"], timeout=6)
+    devices = parse_lspci_devices(lspci_out)
+    product_hint = read_dmi_product()
+    igpus, dgpus = classify_gpus(devices, product_hint=product_hint)
+    all_gpus = igpus + dgpus
+    virt = detect_virtualization()
+    cpu_vendor = detect_cpu_vendor()
+    sec = check_security_and_mok()
+
+    nvidia_dgpus = [g for g in dgpus if g["vendor"] == "nvidia"]
+    nvidia_present = bool(nvidia_dgpus)
+    nvidia_active = False
+    nvidia_mok_required = False
+    nvidia_error = ""
+
+    if nvidia_present:
+        if sec["lockdown_enforced"] and not sec["mok_enrolled"]:
+            nvidia_mok_required = True
+            manage_nvidia_services(False)
+        else:
+            ok, err = load_nvidia_modules()
+            if ok:
+                nvidia_active = True
+                manage_nvidia_services(True)
+                trigger_flatpak_gl_sync_async()
+                # Re-read lspci so driver_in_use reflects 'nvidia'
+                _, lspci_out, _ = run_cmd(["lspci", "-Dnnk"], timeout=6)
+                devices = parse_lspci_devices(lspci_out)
+                igpus, dgpus = classify_gpus(devices, product_hint=product_hint)
+                all_gpus = igpus + dgpus
+                nvidia_dgpus = [g for g in dgpus if g["vendor"] == "nvidia"]
+            else:
+                nvidia_error = err
+                if "key" in err.lower() or "lockdown" in err.lower() or "operation not permitted" in err.lower():
+                    nvidia_mok_required = True
+    else:
+        manage_nvidia_services(False)
+
+    manage_platform_services(cpu_vendor, virt)
+
+    drm_map = detect_drm_map(all_gpus)
+    gpu_env, routing_label, primary_gpu_name = compute_gpu_env(
+        igpus, dgpus, gpu_mode=gpu_mode, drm_map=drm_map, nvidia_active=nvidia_active
+    )
+    write_gpu_env_files(gpu_env)
+    if not is_boot:
+        sync_active_user_environments(gpu_env)
+
+    missing_fw = detect_missing_firmware(devices)
+    gaming = probe_gaming_stack()
+
+    # Determine overall hardware health status
+    if nvidia_mok_required:
+        status = "mok_required"
+        headline = "NVIDIA GPU Detected — Secure Boot MOK Authorization Needed"
+    elif nvidia_error:
+        status = "warning"
+        headline = f"NVIDIA Driver Warning: {nvidia_error[:90]}"
+    elif missing_fw:
+        status = "warning"
+        headline = f"{len(missing_fw)} Hardware / Firmware Notice(s)"
+    else:
+        status = "optimal"
+        headline = routing_label
+
+    active_driver = "None"
+    if nvidia_active:
+        active_driver = "nvidia-open"
+    elif dgpus and dgpus[0].get("driver_in_use"):
+        active_driver = dgpus[0]["driver_in_use"]
+    elif igpus and igpus[0].get("driver_in_use"):
+        active_driver = igpus[0]["driver_in_use"]
+
+    egpu_list = [g for g in dgpus if g.get("is_external")]
+    egpu_connected = bool(egpu_list and (nvidia_active or any(g["vendor"] != "nvidia" for g in egpu_list)))
+    dgpu_primary = dgpus[0] if dgpus else None
+
+    hw_sig_raw = json.dumps(
+        [(d["bdf"], d["pci_class"], d["vendor_id"], d["device_id"]) for d in devices if d["pci_class"] in (GPU_CLASSES | NET_CLASSES)],
+        sort_keys=True,
+    )
+    hw_hash = hashlib.sha256(hw_sig_raw.encode("utf-8")).hexdigest()[:16]
+
+    summary_devices = []
+    for d in devices:
+        if d["pci_class"] in (GPU_CLASSES | NET_CLASSES | AUDIO_CLASSES):
+            kind = "GPU" if d["pci_class"] in GPU_CLASSES else ("Network" if d["pci_class"] in NET_CLASSES else "Audio")
+            summary_devices.append({
+                "kind": kind,
+                "name": d["name"],
+                "bdf": d["bdf"],
+                "vendor": d["vendor"],
+                "driver": d["driver_in_use"] or ("nvidia-open (MOK required)" if d["vendor"] == "nvidia" and nvidia_mok_required else "unbound"),
+            })
+
+    profile = {
+        "updated_ts": int(time.time()),
+        "hardware_hash": hw_hash,
+        "platform": product_hint or "Standard PC",
+        "virtualization": virt,
+        "cpu_vendor": cpu_vendor,
+        "status": status,
+        "headline": headline,
+        "gpu_mode": gpu_mode,
+        "gpu_routing": routing_label,
+        "primary_gpu": primary_gpu_name,
+        "active_gpu_driver": active_driver,
+        "igpus": igpus,
+        "dgpus": dgpus,
+        "dgpu_present": bool(dgpu_primary),
+        "dgpu_name": dgpu_primary["name"] if dgpu_primary else "",
+        "dgpu_bdf": dgpu_primary["bdf"] if dgpu_primary else "",
+        "egpu_connected": egpu_connected,
+        "egpu_bdfs": [g["bdf"] for g in egpu_list],
+        "nvidia_present": nvidia_present,
+        "nvidia_active": nvidia_active,
+        "nvidia_mok_required": nvidia_mok_required,
+        "nvidia_mok_enrolled": sec["mok_enrolled"],
+        "secure_boot_enabled": sec["secure_boot_enabled"],
+        "lockdown_enforced": sec["lockdown_enforced"],
+        "gpu_env": gpu_env,
+        "gaming": gaming,
+        "missing_firmware": missing_fw,
+        "devices": summary_devices,
+    }
+
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_prof = PROFILE_PATH.with_suffix(".json.tmp")
+    tmp_prof.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp_prof, 0o644)
+    os.replace(tmp_prof, PROFILE_PATH)
+
+    if notify_on_change and prev_profile.get("hardware_hash") and prev_profile.get("hardware_hash") != hw_hash:
+        if nvidia_mok_required:
+            notify_desktop_users(
+                "NVIDIA GPU Detected — Action Needed",
+                "Open SourceLess Control Center -> System -> Hardware & Drivers to authorize the signed NVIDIA driver (Secure Boot MOK).",
+                urgency="critical",
+            )
+        elif nvidia_active and not prev_profile.get("nvidia_active"):
+            notify_desktop_users(
+                "External NVIDIA GPU Active",
+                f"{primary_gpu_name} is active. Vulkan & 3D apps are routed automatically to the dedicated GPU.",
+            )
+        elif prev_profile.get("nvidia_active") and not nvidia_present:
+            notify_desktop_users(
+                "Switched Back to Integrated Graphics",
+                f"External GPU disconnected cleanly. Graphics routed to {primary_gpu_name}.",
+            )
+
+    return profile
+
+
+def cmd_safe_eject_egpu(force=False):
+    """Safely unload NVIDIA modules and detach external NVIDIA PCIe/Mind Link device."""
+    _, lspci_out, _ = run_cmd(["lspci", "-Dnnk"], timeout=6)
+    devices = parse_lspci_devices(lspci_out)
+    _, dgpus = classify_gpus(devices, product_hint=read_dmi_product())
+    nv_bdfs = [g["bdf"] for g in dgpus if g["vendor"] == "nvidia"]
+
+    if not nv_bdfs and not is_nvidia_module_loaded():
+        return {"ok": True, "busy": False, "message": "No external NVIDIA eGPU is currently attached."}
+
+    # Check open processes holding /dev/nvidia*
+    dev_nodes = glob.glob("/dev/nvidia*")
+    busy_procs = []
+    if dev_nodes:
+        rc, out, _ = run_cmd(["fuser", "-m"] + dev_nodes, timeout=4)
+        if rc == 0 and out:
+            for tok in out.split():
+                pid = re.sub(r"[^0-9]", "", tok)
+                if not pid:
+                    continue
+                try:
+                    comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="ignore").strip()
+                except OSError:
+                    comm = "process"
+                if comm in ("nvidia-persiste", "nvidia-powerd"):
+                    continue
+                busy_procs.append(f"{comm} (PID {pid})")
+
+    if busy_procs and not force:
+        return {
+            "ok": False,
+            "busy": True,
+            "processes": busy_procs[:8],
+            "message": "Close apps using the eGPU before undocking: " + ", ".join(busy_procs[:5]),
+        }
+
+    if busy_procs and force:
+        for dev in dev_nodes:
+            run_cmd(["fuser", "-k", "-TERM", dev], timeout=4)
+        time.sleep(1.5)
+
+    manage_nvidia_services(False)
+    for mod in ("nvidia_drm", "nvidia_uvm", "nvidia_modeset", "nvidia"):
+        if Path(f"/sys/module/{mod}").is_dir():
+            rc, _, err = run_cmd(["modprobe", "-r", mod], timeout=8)
+            if rc != 0:
+                return {
+                    "ok": False,
+                    "busy": True,
+                    "message": f"Could not unload kernel module '{mod}' ({err or 'still in use by display session'}). Close GPU apps or log out before undocking.",
+                }
+
+    # Remove external GPU PCI functions (video .0 and paired HDMI audio .1)
+    for bdf in nv_bdfs:
+        slot_prefix = bdf.rsplit(".", 1)[0]
+        for fn_dir in sorted(glob.glob(f"/sys/bus/pci/devices/{slot_prefix}.*"), reverse=True):
+            rem_file = Path(fn_dir) / "remove"
+            try:
+                if rem_file.is_file():
+                    rem_file.write_text("1\n", encoding="utf-8")
+            except OSError:
+                pass
+
+    profile = build_and_apply_profile(is_boot=False, notify_on_change=False)
+    notify_desktop_users(
+        "eGPU Safely Disconnected",
+        "Mind Graphics / external NVIDIA GPU has been safely detached. You can undock now.",
+    )
+    return {
+        "ok": True,
+        "busy": False,
+        "message": "External NVIDIA GPU detached cleanly. Safe to undock now.",
+        "primary_gpu": profile.get("primary_gpu", ""),
+    }
+
+
+def cmd_enroll_mok():
+    """Import Universal Blue akmods MOK certificate so signed NVIDIA modules load under Secure Boot + lockdown."""
+    sec = check_security_and_mok()
+    if sec["mok_enrolled"]:
+        return {"ok": True, "already_enrolled": True, "message": "NVIDIA Secure Boot MOK key is already enrolled."}
+    if not sec["mok_cert_path"]:
+        return {"ok": False, "message": "NVIDIA MOK certificate not found on this system."}
+    if not sec["secure_boot_enabled"]:
+        return {
+            "ok": False,
+            "message": "Secure Boot is currently OFF in UEFI BIOS. Enable Secure Boot in BIOS first, then click Authorize NVIDIA Driver.",
+        }
+
+    pw_stream = f"{MOK_ENROLL_PASSWORD}\n{MOK_ENROLL_PASSWORD}\n"
+    rc, out, err = run_cmd(["mokutil", "--import", sec["mok_cert_path"]], timeout=10, input_text=pw_stream)
+    if rc != 0:
+        return {"ok": False, "message": f"mokutil import failed: {err or out or rc}"}
+
+    return {
+        "ok": True,
+        "already_enrolled": False,
+        "password": MOK_ENROLL_PASSWORD,
+        "message": (
+            f"MOK key queued for next reboot. Restart your PC, select 'Enroll MOK' -> 'Continue' -> 'Yes', "
+            f"and enter password '{MOK_ENROLL_PASSWORD}' once."
+        ),
+    }
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status-json"
+
+    if cmd == "boot":
+        profile = build_and_apply_profile(is_boot=True, notify_on_change=False)
+        print(f"[SourceLess HW] Boot probe complete: {profile['headline']} ({profile['active_gpu_driver']})")
+        return 0
+
+    if cmd == "probe":
+        profile = build_and_apply_profile(is_boot=False, notify_on_change=True)
+        print(json.dumps(profile, indent=2))
+        return 0
+
+    if cmd == "status-json":
+        if PROFILE_PATH.is_file():
+            try:
+                data = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+                print(json.dumps(data))
+                return 0
+            except (OSError, ValueError):
+                pass
+        if os.geteuid() == 0:
+            profile = build_and_apply_profile(is_boot=False, notify_on_change=False)
+            print(json.dumps(profile))
+            return 0
+        print(json.dumps({"status": "unknown", "headline": "Hardware profile not initialized yet"}))
+        return 0
+
+    if cmd == "set-gpu-mode":
+        if len(args) < 2 or args[1] not in ("auto_dgpu", "igpu_powersave"):
+            print(json.dumps({"ok": False, "message": "Usage: sourceless-hw-manager set-gpu-mode <auto_dgpu|igpu_powersave>"}))
+            return 2
+        cfg = load_hw_config()
+        cfg["gpu_mode"] = args[1]
+        save_hw_config(cfg)
+        profile = build_and_apply_profile(is_boot=False, notify_on_change=False)
+        print(json.dumps({"ok": True, "gpu_mode": args[1], "gpu_routing": profile["gpu_routing"]}))
+        return 0
+
+    if cmd == "safe-eject-egpu":
+        force = "--force" in args[1:]
+        res = cmd_safe_eject_egpu(force=force)
+        print(json.dumps(res))
+        return 0 if res.get("ok") else 1
+
+    if cmd == "enroll-mok":
+        res = cmd_enroll_mok()
+        print(json.dumps(res))
+        return 0 if res.get("ok") else 1
+
+    print(json.dumps({"ok": False, "message": f"Unsupported subcommand: {cmd}"}))
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

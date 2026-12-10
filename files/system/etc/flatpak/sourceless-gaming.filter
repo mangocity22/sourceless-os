@@ -1,0 +1,17 @@
+# /etc/flatpak/sourceless-gaming.filter
+# Strict allowlist for the secondary 'flathub-gaming' Flatpak remote.
+# The primary 'flathub' remote stays restricted to '--subset=verified', while this
+# filter exposes only curated gaming launchers and their required graphics runtimes.
+
+deny *
+
+# Approved gaming launchers and Proton management utilities
+allow app/com.valvesoftware.Steam/*
+allow app/com.heroicgameslauncher.hgl/*
+allow app/net.lutris.Lutris/*
+allow app/net.davidotek.pupgui2/*
+allow app/com.usebottles.bottles/*
+allow app/com.moonlight_stream.Moonlight/*
+
+# Required Flatpak runtimes, Vulkan layers, 32-bit compat, and GPU GL extensions
+allow runtime/*

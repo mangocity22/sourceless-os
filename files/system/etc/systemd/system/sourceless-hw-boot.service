@@ -1,0 +1,14 @@
+[Unit]
+Description=SourceLess OS Automatic Hardware, GPU & Driver Manager (Boot)
+DefaultDependencies=no
+After=systemd-udevd.service local-fs.target
+Before=display-manager.service sddm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sourceless-hw-manager boot
+RemainAfterExit=yes
+TimeoutStartSec=25
+
+[Install]
+WantedBy=multi-user.target

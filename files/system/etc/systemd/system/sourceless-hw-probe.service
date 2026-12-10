@@ -1,0 +1,8 @@
+[Unit]
+Description=SourceLess OS Hardware Hotplug & Driver Probe
+After=sourceless-hw-boot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sourceless-hw-manager probe
+TimeoutStartSec=30
