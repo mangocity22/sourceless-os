@@ -187,10 +187,17 @@ rm -f /etc/flatpak/remotes.d/fedora*.flatpakrepo /usr/share/flatpak/remotes.d/fe
 systemctl mask flatpak-add-fedora-repos.service 2>/dev/null || true
 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
 flatpak remote-modify --system --subset=verified flathub 2>/dev/null || true
+mkdir -p /etc/flatpak
+curl --retry 3 --retry-delay 2 --connect-timeout 10 -fsSL \
+    https://dl.flathub.org/repo/flathub.flatpakrepo \
+    -o /etc/flatpak/flathub.flatpakrepo 2>/dev/null || true
+chmod 644 /etc/flatpak/flathub.flatpakrepo 2>/dev/null || true
 if [ -f /etc/flatpak/sourceless-gaming.filter ]; then
+    FLATHUB_REPO_SRC="https://dl.flathub.org/repo/flathub.flatpakrepo"
+    [ -s /etc/flatpak/flathub.flatpakrepo ] && FLATHUB_REPO_SRC="/etc/flatpak/flathub.flatpakrepo"
     flatpak remote-add --system --if-not-exists --title="Flathub Gaming (Curated)" \
         --filter=/etc/flatpak/sourceless-gaming.filter \
-        flathub-gaming https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
+        flathub-gaming "$FLATHUB_REPO_SRC" 2>/dev/null || true
     flatpak remote-modify --system --filter=/etc/flatpak/sourceless-gaming.filter flathub-gaming 2>/dev/null || true
 fi
 

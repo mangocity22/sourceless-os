@@ -31,6 +31,7 @@ MOK_CERT_CANDIDATES = (
     "/usr/share/ublue-os/akmods/public_key.der",
 )
 FLATPAK_GAMING_FILTER = Path("/etc/flatpak/sourceless-gaming.filter")
+FLATPAK_FLATHUB_REPO = Path("/etc/flatpak/flathub.flatpakrepo")
 MOK_ENROLL_PASSWORD = "sourceless"
 
 MANAGED_GPU_ENV_KEYS = (
@@ -593,12 +594,13 @@ def ensure_flatpak_gaming_remote():
     if "flathub" in existing:
         run_cmd(["flatpak", "remote-modify", "--system", "--subset=verified", "flathub"], timeout=5)
     if "flathub-gaming" not in existing:
+        repo_src = str(FLATPAK_FLATHUB_REPO) if FLATPAK_FLATHUB_REPO.is_file() else "https://dl.flathub.org/repo/flathub.flatpakrepo"
         run_cmd(
             [
                 "flatpak", "remote-add", "--system", "--if-not-exists",
                 "--title=Flathub Gaming (Curated)",
                 f"--filter={FLATPAK_GAMING_FILTER}",
-                "flathub-gaming", "https://dl.flathub.org/repo/flathub.flatpakrepo",
+                "flathub-gaming", repo_src,
             ],
             timeout=10,
         )
@@ -912,6 +914,7 @@ def main():
         return 0
 
     if cmd == "probe":
+        ensure_flatpak_gaming_remote()
         profile = build_and_apply_profile(is_boot=False, notify_on_change=True)
         print(json.dumps(profile, indent=2))
         return 0
