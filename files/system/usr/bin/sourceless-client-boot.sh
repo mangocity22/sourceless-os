@@ -403,24 +403,75 @@ PYEOF
         rm -f /tmp/sourceless_support_active
         pkill -f zenity 2>/dev/null || true
 
-        # Resolve active graphical session parameters (strictly filter for interactive user sessions UID >= 1000)
-        ACTIVE_USER=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$2 >= 1000 && $6 == "user" {print $3; exit}')
-        [ -z "$ACTIVE_USER" ] && ACTIVE_USER=$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1; exit}' /etc/passwd)
-        [ -z "$ACTIVE_USER" ] && ACTIVE_USER="sourceless"
+        # Resolve active graphical Wayland session (UID >= 1000, skipping setup/system accounts)
+        ACTIVE_USER=""
+        ACTIVE_UID=""
+        WAYLAND_NAME=""
+        for sock in /run/user/*/wayland-[0-9]*; do
+            [ -S "$sock" ] || continue
+            [[ "$sock" == *.lock ]] && continue
+            cand_uid="$(basename "$(dirname "$sock")")"
+            case "$cand_uid" in
+                ''|*[!0-9]*) continue ;;
+            esac
+            [ "$cand_uid" -ge 1000 ] || continue
+            cand_user="$(id -nu "$cand_uid" 2>/dev/null || true)"
+            case "$cand_user" in
+                ""|liveuser|sourceless-setup|nobody|sddm) continue ;;
+            esac
+            ACTIVE_USER="$cand_user"
+            ACTIVE_UID="$cand_uid"
+            WAYLAND_NAME="$(basename "$sock")"
+            break
+        done
 
-        ACTIVE_UID=$(id -u "$ACTIVE_USER" 2>/dev/null)
-        [ -z "$ACTIVE_UID" ] && ACTIVE_UID="1000"
+        if [ -z "$ACTIVE_USER" ]; then
+            ACTIVE_USER=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$2 >= 1000 && $3 != "sourceless-setup" && $3 != "liveuser" && $3 != "nobody" {print $3; exit}')
+            [ -z "$ACTIVE_USER" ] && ACTIVE_USER=$(awk -F: '$3 >= 1000 && $1 != "nobody" && $1 != "sourceless-setup" && $1 != "liveuser" {print $1; exit}' /etc/passwd)
+            [ -z "$ACTIVE_USER" ] && ACTIVE_USER="sourceless"
+            ACTIVE_UID=$(id -u "$ACTIVE_USER" 2>/dev/null || echo "1000")
+            WAYLAND_NAME="wayland-0"
+        fi
 
-        WAYLAND_SOCK=$(ls /run/user/${ACTIVE_UID}/wayland-* 2>/dev/null | grep -E 'wayland-[0-9]+$' | head -n 1)
-        WAYLAND_NAME=$(basename "$WAYLAND_SOCK" 2>/dev/null)
-        [ -z "$WAYLAND_NAME" ] && WAYLAND_NAME="wayland-0"
+        ACTIVE_HOME=$(getent passwd "$ACTIVE_USER" 2>/dev/null | cut -d: -f6)
+        [ -z "$ACTIVE_HOME" ] && ACTIVE_HOME="/var/home/${ACTIVE_USER}"
+        X11_DISP=":0"
+        if [ -S /tmp/.X11-unix/X1 ]; then
+            X11_DISP=":1"
+        fi
+        USER_BUS="unix:path=/run/user/${ACTIVE_UID}/bus"
 
-        if timeout 105 systemd-run --machine="${ACTIVE_USER}@.host" --user --pipe --wait \
-            --setenv=WAYLAND_DISPLAY="$WAYLAND_NAME" \
-            --setenv=XDG_RUNTIME_DIR="/run/user/${ACTIVE_UID}" \
-            --setenv=DISPLAY=":0" \
-            --setenv=QT_QPA_PLATFORM="wayland;xcb" \
-            /usr/bin/sourceless-support-dialog.py; then
+        echo "[SourceLess Support] Prompting user=${ACTIVE_USER} uid=${ACTIVE_UID} wayland=${WAYLAND_NAME}" >&2
+
+        DIALOG_RC=1
+        timeout 105 runuser -u "$ACTIVE_USER" -- env \
+            HOME="$ACTIVE_HOME" \
+            USER="$ACTIVE_USER" \
+            LOGNAME="$ACTIVE_USER" \
+            XDG_RUNTIME_DIR="/run/user/${ACTIVE_UID}" \
+            DBUS_SESSION_BUS_ADDRESS="$USER_BUS" \
+            WAYLAND_DISPLAY="$WAYLAND_NAME" \
+            DISPLAY="$X11_DISP" \
+            QT_QPA_PLATFORM="wayland;xcb" \
+            /usr/bin/sourceless-support-dialog.py
+        DIALOG_RC=$?
+
+        # Fallback to kdialog if PyQt6 dialog failed to start cleanly (exit code > 1 and not timeout 124)
+        if [ "$DIALOG_RC" -gt 1 ] && [ "$DIALOG_RC" -ne 124 ] && command -v kdialog >/dev/null 2>&1; then
+            echo "[SourceLess Support] PyQt6 dialog failed (rc=${DIALOG_RC}), falling back to kdialog" >&2
+            timeout 95 runuser -u "$ACTIVE_USER" -- env \
+                HOME="$ACTIVE_HOME" \
+                XDG_RUNTIME_DIR="/run/user/${ACTIVE_UID}" \
+                DBUS_SESSION_BUS_ADDRESS="$USER_BUS" \
+                WAYLAND_DISPLAY="$WAYLAND_NAME" \
+                DISPLAY="$X11_DISP" \
+                QT_QPA_PLATFORM="wayland;xcb" \
+                kdialog --title "SourceLess Remote Support Request" \
+                --yesno "An authorized SourceLess administrator wants to view and control your desktop via RustDesk.\n\nDo you approve starting this remote support session?"
+            DIALOG_RC=$?
+        fi
+
+        if [ "$DIALOG_RC" -eq 0 ]; then
 
             touch /tmp/sourceless_support_active
             systemctl start rustdesk.service
