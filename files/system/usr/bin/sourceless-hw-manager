@@ -427,17 +427,66 @@ def check_security_and_mok():
 
 
 def is_nvidia_module_loaded():
-    return Path("/sys/module/nvidia").is_dir()
+    return Path("/sys/module/nvidia").is_dir() and Path("/sys/module/nvidia_drm").is_dir()
 
 
-def load_nvidia_modules():
-    """Explicitly load signed NVIDIA open kernel modules on demand."""
-    if is_nvidia_module_loaded():
-        return True, ""
+def stabilize_nvidia_pcie_power(nv_bdfs):
+    """Keep NVIDIA PCIe/Mind Link functions and parent bridge awake without ASPM drops."""
+    visited = set()
+    for bdf in nv_bdfs or ():
+        slot_prefix = bdf.rsplit(".", 1)[0]
+        fn_paths = [Path(p) for p in sorted(glob.glob(f"/sys/bus/pci/devices/{slot_prefix}.*"))]
+        if not fn_paths:
+            fn_paths = [Path(f"/sys/bus/pci/devices/{bdf}")]
+        for dev_path in fn_paths:
+            try:
+                resolved = dev_path.resolve()
+            except OSError:
+                continue
+            targets = [resolved]
+            parent = resolved.parent
+            if parent and (parent / "power" / "control").is_file():
+                targets.append(parent)
+            for tgt in targets:
+                key = str(tgt)
+                if key in visited:
+                    continue
+                visited.add(key)
+                pm_ctrl = tgt / "power" / "control"
+                try:
+                    if pm_ctrl.is_file():
+                        pm_ctrl.write_text("on\n", encoding="utf-8")
+                except OSError:
+                    pass
+                for aspm_file in ("l0s_aspm", "l1_aspm", "l1_1_aspm", "l1_2_aspm"):
+                    aspm_path = tgt / "link" / aspm_file
+                    try:
+                        if aspm_path.is_file():
+                            aspm_path.write_text("0\n", encoding="utf-8")
+                    except OSError:
+                        pass
+
+
+def load_nvidia_modules(nv_bdfs=None):
+    """Explicitly load all signed NVIDIA open kernel modules (including nvidia_drm) on demand."""
+    stabilize_nvidia_pcie_power(nv_bdfs)
+    loaded_any = False
     for mod in ("nvidia", "nvidia_modeset", "nvidia_drm", "nvidia_uvm"):
+        if Path(f"/sys/module/{mod}").is_dir():
+            continue
         rc, _, err = run_cmd(["modprobe", mod], timeout=12)
         if rc != 0:
             return False, err or f"modprobe {mod} failed (exit {rc})"
+        loaded_any = True
+
+    if loaded_any and nv_bdfs:
+        run_cmd(["udevadm", "settle", "--timeout=6"], timeout=8)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if any(os.path.exists(f"/dev/dri/by-path/pci-{bdf}-card") for bdf in nv_bdfs):
+                break
+            time.sleep(0.15)
+
     return is_nvidia_module_loaded(), ""
 
 
@@ -673,7 +722,7 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
             nvidia_mok_required = True
             manage_nvidia_services(False)
         else:
-            ok, err = load_nvidia_modules()
+            ok, err = load_nvidia_modules([g["bdf"] for g in nvidia_dgpus])
             if ok:
                 nvidia_active = True
                 manage_nvidia_services(True)

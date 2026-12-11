@@ -4,6 +4,9 @@
 # Auto-authorize Thunderbolt / USB4 docks and external GPUs (e.g. Khadas Mind Graphics)
 ACTION=="add", SUBSYSTEM=="thunderbolt", ATTR{authorized}=="0", ATTR{authorized}="1"
 
+# Keep external/discrete NVIDIA GPUs and paired HDMI audio out of PCIe D3 runtime autosuspend
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", TEST=="power/control", ATTR{power/control}="on"
+
 # Trigger SourceLess hardware manager whenever a GPU (PCI class 0x03xxxx) or DRM card is added/removed
 ACTION=="add|remove", SUBSYSTEM=="pci", ATTR{class}=="0x03*", TAG+="systemd", ENV{SYSTEMD_WANTS}="sourceless-hw-probe.service"
 ACTION=="add|remove", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", TAG+="systemd", ENV{SYSTEMD_WANTS}="sourceless-hw-probe.service"
