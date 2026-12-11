@@ -104,6 +104,11 @@ chmod 700 /usr/bin/sourceless-unlock-verify 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-emergency-terminal 2>/dev/null || true
 chmod 644 /usr/share/applications/sourceless-emergency-terminal.desktop 2>/dev/null || true
 
+# Ensure standard 'users' group (GID 100) is materialized in /etc/group (not only read-only /usr/lib/group)
+if ! grep -q '^users:' /etc/group 2>/dev/null; then
+    grep '^users:' /usr/lib/group >> /etc/group 2>/dev/null || echo 'users:x:100:' >> /etc/group
+fi
+
 mkdir -p /etc/sourceless
 chown root:users /etc/sourceless 2>/dev/null || true
 chmod 775 /etc/sourceless 2>/dev/null || true

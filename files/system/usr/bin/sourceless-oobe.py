@@ -4,8 +4,9 @@
 Full-screen PyQt6 setup wizard replacing stock KDE plasma-setup.
 Guides the user through:
   01 Welcome      — Architectural overview & startup acoustic chime
-  02 Appearance   — Official SourceLess Theme & 4K Wallpaper selection
-  03 Account      — Personal workspace provisioning via /usr/bin/sourceless-oobe-apply
+  02 Network      — Live Ethernet check & Wi-Fi setup (system-stored NM profile)
+  03 Appearance   — Official SourceLess Theme & 4K Wallpaper selection
+  04 Account      — Personal workspace provisioning via /usr/bin/sourceless-oobe-apply
 Includes Restart and Shut Down controls in a bottom glass HUD footer.
 """
 
@@ -35,6 +36,8 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -255,6 +258,217 @@ class ApplyWorker(QThread):
             self.finished_signal.emit(False, str(exc))
 
 
+def _split_nmcli_terse(line):
+    """Split a colon-delimited nmcli -t line while honoring backslash escapes."""
+    fields = []
+    cur = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "\\" and i + 1 < n:
+            cur.append(line[i + 1])
+            i += 2
+        elif ch == ":":
+            fields.append("".join(cur))
+            cur = []
+            i += 1
+        else:
+            cur.append(ch)
+            i += 1
+    fields.append("".join(cur))
+    return fields
+
+
+class WifiScanWorker(QThread):
+    """Asynchronous NetworkManager Ethernet & Wi-Fi scanner for First-Boot OOBE."""
+
+    result_signal = pyqtSignal(dict)
+
+    def run(self):
+        connected_type = ""
+        connected_name = ""
+        networks = []
+        wifi_available = False
+
+        try:
+            p_act = subprocess.run(
+                ["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            for raw in (p_act.stdout or "").splitlines():
+                parts = _split_nmcli_terse(raw.strip())
+                if len(parts) >= 3:
+                    cname, ctype = parts[0].strip(), parts[1].strip().lower()
+                    if ctype == "loopback" or cname == "lo":
+                        continue
+                    if "ethernet" in ctype:
+                        connected_type = "Ethernet"
+                        connected_name = cname
+                        break
+                    if "wireless" in ctype or "wifi" in ctype:
+                        connected_type = "Wi-Fi"
+                        connected_name = cname
+        except Exception:
+            pass
+
+        try:
+            p_dev = subprocess.run(
+                ["nmcli", "-t", "-f", "TYPE,STATE", "device"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            for raw in (p_dev.stdout or "").splitlines():
+                parts = _split_nmcli_terse(raw.strip())
+                if len(parts) >= 1 and parts[0].strip().lower() == "wifi":
+                    wifi_available = True
+                    break
+        except Exception:
+            pass
+
+        if wifi_available:
+            try:
+                p_scan = subprocess.run(
+                    ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "auto"],
+                    capture_output=True,
+                    text=True,
+                    timeout=12,
+                    check=False,
+                )
+                by_ssid = {}
+                for raw in (p_scan.stdout or "").splitlines():
+                    parts = _split_nmcli_terse(raw.strip())
+                    if len(parts) < 4:
+                        continue
+                    in_use = parts[0].strip() == "*"
+                    ssid = parts[1].strip()
+                    if not ssid:
+                        continue
+                    try:
+                        signal = int(parts[2].strip() or 0)
+                    except ValueError:
+                        signal = 0
+                    sec = parts[3].strip() or "Open"
+                    prev = by_ssid.get(ssid)
+                    if prev is None or in_use or signal > prev["signal"]:
+                        by_ssid[ssid] = {
+                            "ssid": ssid,
+                            "signal": signal,
+                            "security": sec,
+                            "in_use": in_use,
+                        }
+                networks = sorted(by_ssid.values(), key=lambda x: (not x["in_use"], -x["signal"], x["ssid"].lower()))
+            except Exception:
+                pass
+
+        self.result_signal.emit(
+            {
+                "connected_type": connected_type,
+                "connected_name": connected_name,
+                "wifi_available": wifi_available,
+                "networks": networks,
+            }
+        )
+
+
+class WifiConnectWorker(QThread):
+    """Connect to a Wi-Fi network using system-wide NetworkManager secrets (no KWallet)."""
+
+    done_signal = pyqtSignal(bool, str)
+
+    def __init__(self, ssid, security, password):
+        super().__init__()
+        self.ssid = ssid
+        self.security = security
+        self.password = password
+
+    def run(self):
+        try:
+            is_open = self.security.lower() in ("", "open", "--", "none")
+            if is_open:
+                proc = subprocess.run(
+                    ["nmcli", "device", "wifi", "connect", self.ssid],
+                    capture_output=True,
+                    text=True,
+                    timeout=25,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    self.done_signal.emit(True, f"Connected to {self.ssid}")
+                    return
+                err = (proc.stderr or proc.stdout or "Connection failed.").strip()
+                self.done_signal.emit(False, err)
+                return
+
+            subprocess.run(
+                ["nmcli", "connection", "delete", "id", self.ssid],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                check=False,
+            )
+            add_proc = subprocess.run(
+                [
+                    "nmcli", "connection", "add", "type", "wifi", "ifname", "*",
+                    "con-name", self.ssid, "ssid", self.ssid,
+                    "wifi-sec.key-mgmt", "wpa-psk",
+                    "wifi-sec.psk", self.password,
+                    "wifi-sec.psk-flags", "0",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if add_proc.returncode == 0:
+                up_proc = subprocess.run(
+                    ["nmcli", "connection", "up", "id", self.ssid],
+                    capture_output=True,
+                    text=True,
+                    timeout=25,
+                    check=False,
+                )
+                if up_proc.returncode == 0:
+                    self.done_signal.emit(True, f"Connected to {self.ssid}")
+                    return
+
+            # Fallback for WPA3-SAE or mixed security profiles
+            subprocess.run(
+                ["nmcli", "connection", "delete", "id", self.ssid],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                check=False,
+            )
+            fb_proc = subprocess.run(
+                ["nmcli", "device", "wifi", "connect", self.ssid, "password", self.password],
+                capture_output=True,
+                text=True,
+                timeout=25,
+                check=False,
+            )
+            if fb_proc.returncode == 0:
+                subprocess.run(
+                    ["nmcli", "connection", "modify", "id", self.ssid, "wifi-sec.psk-flags", "0"],
+                    capture_output=True,
+                    text=True,
+                    timeout=6,
+                    check=False,
+                )
+                self.done_signal.emit(True, f"Connected to {self.ssid}")
+                return
+
+            err = (fb_proc.stderr or fb_proc.stdout or "Wrong Wi-Fi password or timeout.").strip()
+            self.done_signal.emit(False, err)
+        except Exception as exc:
+            self.done_signal.emit(False, str(exc))
+
+
 class SourcelessOOBEWindow(QMainWindow):
     """Full-screen Cyber Glass First-Boot OOBE wizard."""
 
@@ -263,6 +477,11 @@ class SourcelessOOBEWindow(QMainWindow):
         self._username_edited = False
         self._setup_complete = False
         self._worker = None
+        self._wifi_scan_worker = None
+        self._wifi_connect_worker = None
+        self._wifi_networks = []
+        self._selected_wifi = None
+        self._network_online = False
         self._selected_theme = "SourcelessGlass"
         self._wallpapers = discover_wallpapers()
         self._selected_wallpaper = self._wallpapers[0][1] if self._wallpapers else ""
@@ -364,7 +583,7 @@ class SourcelessOOBEWindow(QMainWindow):
 
         # Step indicator pills in HUD
         self._step_pills = []
-        for idx, label in enumerate(("01 WELCOME", "02 APPEARANCE", "03 ACCOUNT")):
+        for idx, label in enumerate(("01 WELCOME", "02 NETWORK", "03 APPEARANCE", "04 ACCOUNT")):
             pill = QLabel(label)
             pill.setObjectName("stepPill")
             self._step_pills.append(pill)
@@ -409,6 +628,7 @@ class SourcelessOOBEWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_welcome_page(logo_path))
+        self.stack.addWidget(self._build_network_page())
         self.stack.addWidget(self._build_appearance_page())
         self.stack.addWidget(self._build_account_page())
         card_layout.addWidget(self.stack)
@@ -528,13 +748,113 @@ class SourcelessOOBEWindow(QMainWindow):
         lay.addWidget(begin_btn)
         return page
 
+    def _build_network_page(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+
+        badge = QLabel("STEP 2 OF 4  •  NETWORK & CONNECTIVITY")
+        badge.setObjectName("welcomeBadge")
+        lay.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        title = QLabel("Connect to a Network")
+        title.setObjectName("cardTitle")
+        lay.addWidget(title)
+
+        desc = QLabel(
+            "Connect via Ethernet or Wi-Fi to enroll this device with SourceLess Fleet Console and receive verified updates. "
+            "You can also continue offline and connect later in Control Center."
+        )
+        desc.setObjectName("cardDesc")
+        desc.setWordWrap(True)
+        lay.addWidget(desc)
+
+        # Live network status bar
+        status_box = QFrame()
+        status_box.setObjectName("featureBox")
+        sb_lay = QHBoxLayout(status_box)
+        sb_lay.setContentsMargins(14, 10, 14, 10)
+        sb_lay.setSpacing(10)
+
+        self.net_status_lbl = QLabel("Scanning available networks...")
+        self.net_status_lbl.setObjectName("featureTitle")
+        self.net_status_lbl.setWordWrap(True)
+        sb_lay.addWidget(self.net_status_lbl, stretch=1)
+
+        self.wifi_refresh_btn = QPushButton("Rescan Wi-Fi")
+        self.wifi_refresh_btn.setObjectName("secondaryBtn")
+        self.wifi_refresh_btn.setFixedHeight(32)
+        self.wifi_refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.wifi_refresh_btn.clicked.connect(self._scan_wifi)
+        sb_lay.addWidget(self.wifi_refresh_btn)
+        lay.addWidget(status_box)
+
+        # Wi-Fi networks list
+        self.wifi_list = QListWidget()
+        self.wifi_list.setObjectName("wifiList")
+        self.wifi_list.setFixedHeight(176)
+        self.wifi_list.currentRowChanged.connect(self._on_wifi_row_selected)
+        lay.addWidget(self.wifi_list)
+
+        # Inline password + Connect row
+        self.wifi_connect_box = QFrame()
+        self.wifi_connect_box.setObjectName("featureBox")
+        wc_lay = QHBoxLayout(self.wifi_connect_box)
+        wc_lay.setContentsMargins(12, 10, 12, 10)
+        wc_lay.setSpacing(10)
+
+        self.wifi_pass_input = QLineEdit()
+        self.wifi_pass_input.setObjectName("oobeInput")
+        self.wifi_pass_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.wifi_pass_input.setPlaceholderText("Enter Wi-Fi password...")
+        self.wifi_pass_input.returnPressed.connect(self._connect_selected_wifi)
+        wc_lay.addWidget(self.wifi_pass_input, stretch=1)
+
+        self.wifi_connect_btn = QPushButton("Connect")
+        self.wifi_connect_btn.setObjectName("primaryBtn")
+        self.wifi_connect_btn.setFixedHeight(38)
+        self.wifi_connect_btn.setFixedWidth(116)
+        self.wifi_connect_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.wifi_connect_btn.clicked.connect(self._connect_selected_wifi)
+        wc_lay.addWidget(self.wifi_connect_btn)
+        self.wifi_connect_box.hide()
+        lay.addWidget(self.wifi_connect_box)
+
+        self.wifi_feedback_lbl = QLabel("")
+        self.wifi_feedback_lbl.setObjectName("statusError")
+        self.wifi_feedback_lbl.setWordWrap(True)
+        self.wifi_feedback_lbl.hide()
+        lay.addWidget(self.wifi_feedback_lbl)
+
+        lay.addSpacing(4)
+        nav = QHBoxLayout()
+        nav.setSpacing(12)
+        back_btn = QPushButton("← Back")
+        back_btn.setObjectName("secondaryBtn")
+        back_btn.setFixedHeight(44)
+        back_btn.setFixedWidth(130)
+        back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        back_btn.clicked.connect(lambda: self._set_step(0))
+
+        self.net_next_btn = QPushButton("Skip for now  →")
+        self.net_next_btn.setObjectName("primaryBtn")
+        self.net_next_btn.setFixedHeight(44)
+        self.net_next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.net_next_btn.clicked.connect(lambda: self._set_step(2))
+
+        nav.addWidget(back_btn)
+        nav.addWidget(self.net_next_btn, stretch=1)
+        lay.addLayout(nav)
+        return page
+
     def _build_appearance_page(self):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(14)
 
-        badge = QLabel("STEP 2 OF 3  •  PERSONALIZATION")
+        badge = QLabel("STEP 3 OF 4  •  PERSONALIZATION")
         badge.setObjectName("welcomeBadge")
         lay.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -641,13 +961,13 @@ class SourcelessOOBEWindow(QMainWindow):
         back_btn.setFixedHeight(44)
         back_btn.setFixedWidth(130)
         back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        back_btn.clicked.connect(lambda: self._set_step(0))
+        back_btn.clicked.connect(lambda: self._set_step(1))
 
         next_btn = QPushButton("Continue  →")
         next_btn.setObjectName("primaryBtn")
         next_btn.setFixedHeight(44)
         next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        next_btn.clicked.connect(lambda: self._set_step(2))
+        next_btn.clicked.connect(lambda: self._set_step(3))
 
         nav.addWidget(back_btn)
         nav.addWidget(next_btn, stretch=1)
@@ -660,7 +980,7 @@ class SourcelessOOBEWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
-        badge = QLabel("STEP 3 OF 3  •  LOCAL WORKSPACE")
+        badge = QLabel("STEP 4 OF 4  •  LOCAL WORKSPACE")
         badge.setObjectName("welcomeBadge")
         lay.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -767,7 +1087,7 @@ class SourcelessOOBEWindow(QMainWindow):
         self.back_acct_btn.setFixedHeight(44)
         self.back_acct_btn.setFixedWidth(130)
         self.back_acct_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.back_acct_btn.clicked.connect(lambda: self._set_step(1))
+        self.back_acct_btn.clicked.connect(lambda: self._set_step(2))
 
         self.submit_btn = QPushButton("Complete Setup & Launch Desktop")
         self.submit_btn.setObjectName("primaryBtn")
@@ -809,8 +1129,106 @@ class SourcelessOOBEWindow(QMainWindow):
             pill.setProperty("state", "active" if i == idx else ("done" if i < idx else "pending"))
             pill.style().unpolish(pill)
             pill.style().polish(pill)
-        if idx == 2:
+        if idx == 1:
+            self._scan_wifi()
+        elif idx == 3:
             self.fullname_input.setFocus()
+
+    def _scan_wifi(self):
+        if self._wifi_scan_worker is not None and self._wifi_scan_worker.isRunning():
+            return
+        self.wifi_refresh_btn.setEnabled(False)
+        self.wifi_refresh_btn.setText("Scanning...")
+        self.net_status_lbl.setText("Scanning Ethernet and Wi-Fi adapters...")
+        self.wifi_feedback_lbl.hide()
+        self._wifi_scan_worker = WifiScanWorker()
+        self._wifi_scan_worker.result_signal.connect(self._on_wifi_scan_done)
+        self._wifi_scan_worker.start()
+
+    def _on_wifi_scan_done(self, data):
+        self.wifi_refresh_btn.setEnabled(True)
+        self.wifi_refresh_btn.setText("Rescan Wi-Fi")
+        ctype = data.get("connected_type") or ""
+        cname = data.get("connected_name") or ""
+        self._network_online = bool(ctype)
+        self._wifi_networks = data.get("networks") or []
+
+        if ctype:
+            self.net_status_lbl.setText(f"Connected via {ctype}: {cname}")
+            self.net_status_lbl.setStyleSheet("color: #A7FF52; font-weight: 700;")
+            self.net_next_btn.setText("Continue  →")
+        elif data.get("wifi_available"):
+            self.net_status_lbl.setText("Not connected — select a Wi-Fi network below or continue offline.")
+            self.net_status_lbl.setStyleSheet("color: #E8ECFF; font-weight: 600;")
+            self.net_next_btn.setText("Skip for now  →")
+        else:
+            self.net_status_lbl.setText("No Wi-Fi adapter detected — plug in Ethernet or continue offline.")
+            self.net_status_lbl.setStyleSheet("color: #F5A623; font-weight: 600;")
+            self.net_next_btn.setText("Skip for now  →")
+
+        self.wifi_list.clear()
+        self._selected_wifi = None
+        self.wifi_connect_box.hide()
+        for net in self._wifi_networks:
+            prefix = "✓ " if net["in_use"] else "  "
+            label = f"{prefix}{net['ssid']}    •    {net['signal']}%    •    {net['security']}"
+            item = QListWidgetItem(label)
+            self.wifi_list.addItem(item)
+        if not self._wifi_networks and data.get("wifi_available"):
+            self.wifi_list.addItem(QListWidgetItem("  No Wi-Fi networks found yet — click Rescan Wi-Fi"))
+
+    def _on_wifi_row_selected(self, row):
+        self.wifi_feedback_lbl.hide()
+        if row < 0 or row >= len(self._wifi_networks):
+            self._selected_wifi = None
+            self.wifi_connect_box.hide()
+            return
+        net = self._wifi_networks[row]
+        self._selected_wifi = net
+        if net["in_use"]:
+            self.wifi_connect_box.hide()
+            return
+        is_open = net["security"].lower() in ("", "open", "--", "none")
+        self.wifi_pass_input.setVisible(not is_open)
+        self.wifi_pass_input.clear()
+        self.wifi_pass_input.setPlaceholderText(f"Enter password for {net['ssid']}...")
+        self.wifi_connect_box.show()
+        if not is_open:
+            self.wifi_pass_input.setFocus()
+
+    def _connect_selected_wifi(self):
+        if not self._selected_wifi:
+            return
+        if self._wifi_connect_worker is not None and self._wifi_connect_worker.isRunning():
+            return
+        net = self._selected_wifi
+        is_open = net["security"].lower() in ("", "open", "--", "none")
+        pw = self.wifi_pass_input.text()
+        if not is_open and not pw:
+            self.wifi_feedback_lbl.setObjectName("statusError")
+            self.wifi_feedback_lbl.setText(f"Please enter the Wi-Fi password for {net['ssid']}.")
+            self.wifi_feedback_lbl.show()
+            return
+        self.wifi_connect_btn.setEnabled(False)
+        self.wifi_connect_btn.setText("Connecting...")
+        self.wifi_feedback_lbl.hide()
+        self._wifi_connect_worker = WifiConnectWorker(net["ssid"], net["security"], pw)
+        self._wifi_connect_worker.done_signal.connect(self._on_wifi_connect_done)
+        self._wifi_connect_worker.start()
+
+    def _on_wifi_connect_done(self, ok, msg):
+        self.wifi_connect_btn.setEnabled(True)
+        self.wifi_connect_btn.setText("Connect")
+        self.wifi_feedback_lbl.setStyleSheet(
+            "color: #A7FF52; font-size: 12px; font-weight: 600;"
+            if ok else "color: #F2546D; font-size: 12px; font-weight: 600;"
+        )
+        self.wifi_feedback_lbl.setText(msg)
+        self.wifi_feedback_lbl.show()
+        if ok:
+            self.wifi_pass_input.clear()
+            self.wifi_connect_box.hide()
+            self._scan_wifi()
 
     def _select_theme(self, theme_id):
         self._selected_theme = theme_id
@@ -1008,6 +1426,27 @@ class SourcelessOOBEWindow(QMainWindow):
             }
             #oobeInput:focus {
                 border: 1px solid #A7FF52;
+            }
+            #wifiList {
+                background-color: #090C15;
+                border: 1px solid rgba(148, 155, 192, 0.24);
+                border-radius: 10px;
+                color: #E8ECFF;
+                font-size: 13px;
+                padding: 4px;
+                outline: none;
+            }
+            #wifiList::item {
+                padding: 9px 10px;
+                border-radius: 7px;
+            }
+            #wifiList::item:hover {
+                background-color: rgba(96, 84, 242, 0.16);
+            }
+            #wifiList::item:selected {
+                background-color: rgba(96, 84, 242, 0.34);
+                color: #FFFFFF;
+                font-weight: 700;
             }
             #primaryBtn {
                 background-color: #6054F2;

@@ -303,9 +303,18 @@ if [ ! -f /etc/sourceless/.oobe_completed ]; then
     if [ "$HAS_EXISTING_HUMAN" -eq 1 ] && ! id sourceless-setup >/dev/null 2>&1; then
         touch /etc/sourceless/.oobe_completed
     else
+        # Ensure standard 'users' group (GID 100) exists in /etc/group (Fedora Atomic stores it in /usr/lib/group)
+        if ! grep -q '^users:' /etc/group 2>/dev/null; then
+            grep '^users:' /usr/lib/group >> /etc/group 2>/dev/null || echo 'users:x:100:' >> /etc/group
+        fi
+
         # Provision temporary staging session and launch full-screen First-Boot OOBE
         if ! id sourceless-setup >/dev/null 2>&1; then
-            useradd -m -d /var/home/sourceless-setup -G users -s /bin/bash -c "SourceLess Setup" sourceless-setup 2>/dev/null || true
+            useradd -m -d /var/home/sourceless-setup -G users -s /bin/bash -c "SourceLess Setup" sourceless-setup || \
+                useradd -m -d /var/home/sourceless-setup -s /bin/bash -c "SourceLess Setup" sourceless-setup || true
+        fi
+        if id sourceless-setup >/dev/null 2>&1; then
+            usermod -aG users sourceless-setup 2>/dev/null || true
             passwd -d sourceless-setup 2>/dev/null || true
         fi
 
@@ -347,7 +356,7 @@ User=sourceless-setup
 Session=plasma
 Relogin=false
 EOF
-        restorecon -RF /etc/sddm.conf.d /etc/sourceless 2>/dev/null || true
+        restorecon -RF /etc/passwd /etc/shadow /etc/group /etc/gshadow /etc/sddm.conf.d /etc/sourceless 2>/dev/null || true
         exit 0
     fi
 fi

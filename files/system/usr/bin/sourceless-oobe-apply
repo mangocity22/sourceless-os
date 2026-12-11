@@ -70,6 +70,11 @@ if ! echo "$HOSTNAME_VAL" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'; the
     exit 1
 fi
 
+# Ensure standard 'users' group (GID 100) exists in /etc/group (Fedora Atomic stores it in /usr/lib/group)
+if ! grep -q '^users:' /etc/group 2>/dev/null; then
+    grep '^users:' /usr/lib/group >> /etc/group 2>/dev/null || echo 'users:x:100:' >> /etc/group
+fi
+
 # Create standard non-privileged user (in group 'users', no wheel/sudo access)
 if ! id "$USERNAME" >/dev/null 2>&1; then
     useradd -m -d "/var/home/${USERNAME}" -G users -s /bin/bash -c "$FULLNAME" "$USERNAME"
