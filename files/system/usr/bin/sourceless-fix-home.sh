@@ -109,6 +109,16 @@ if [ "$is_sysroot" -eq 1 ] && { [ "$rc" -eq 0 ] || [ "$rc" -eq 23 ] || [ "$rc" -
         rm -f /mnt/sysroot/root 2>/dev/null || true
         ln -s var/roothome /mnt/sysroot/root 2>/dev/null || mkdir -p /mnt/sysroot/root 2>/dev/null || true
     fi
+    # Carry over any Wi-Fi profiles configured during the Live USB Anaconda session into the installed OS
+    if [ -d /etc/NetworkManager/system-connections ]; then
+        mkdir -p /mnt/sysroot/etc/NetworkManager/system-connections 2>/dev/null || true
+        for nm_conn in /etc/NetworkManager/system-connections/*.nmconnection; do
+            [ -f "$nm_conn" ] || continue
+            cp -f "$nm_conn" /mnt/sysroot/etc/NetworkManager/system-connections/ 2>/dev/null || true
+        done
+        chown -R root:root /mnt/sysroot/etc/NetworkManager/system-connections 2>/dev/null || true
+        chmod 600 /mnt/sysroot/etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
+    fi
     for kver_dir in /mnt/sysroot/usr/lib/modules/*; do
         [ -d "$kver_dir" ] && [ -f "$kver_dir/vmlinuz" ] || continue
         kver=$(basename "$kver_dir")

@@ -6,6 +6,7 @@ Exposes a localhost HTTP API (127.0.0.1:18443) for:
   - Inspecting physical target disks via lsblk.
   - Persisting user-selected maximum disk allocation (GiB) to /run/anaconda/sourceless_max_disk_gib
     for enforcement by the Blivet partitioning hook.
+  - Scanning and connecting Wi-Fi / Ethernet via NetworkManager with system-stored secrets (psk-flags=0).
 """
 
 import json
@@ -14,6 +15,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 HOST = "127.0.0.1"
 PORT = 18443
@@ -158,6 +160,228 @@ def set_disk_limit(limit_gib):
     return {"ok": True, "limit_gib": round(val, 2)}
 
 
+def _split_nmcli_terse(line):
+    """Split a colon-delimited nmcli -t line while honoring backslash escapes."""
+    fields = []
+    cur = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "\\" and i + 1 < n:
+            cur.append(line[i + 1])
+            i += 2
+        elif ch == ":":
+            fields.append("".join(cur))
+            cur = []
+            i += 1
+        else:
+            cur.append(ch)
+            i += 1
+    fields.append("".join(cur))
+    return fields
+
+
+def get_network_info(rescan=False):
+    """Return active Ethernet/Wi-Fi state, IP address, and visible Wi-Fi networks."""
+    connected = False
+    conn_type = ""
+    conn_name = ""
+    ip_addr = ""
+    wifi_available = False
+    networks = []
+
+    try:
+        p_act = subprocess.run(
+            ["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        for raw in (p_act.stdout or "").splitlines():
+            parts = _split_nmcli_terse(raw.strip())
+            if len(parts) < 3:
+                continue
+            cname, ctype = parts[0].strip(), parts[1].strip().lower()
+            if ctype == "loopback" or cname == "lo":
+                continue
+            connected = True
+            if "ethernet" in ctype:
+                conn_type = "Ethernet"
+                conn_name = cname
+                break
+            if "wireless" in ctype or "wifi" in ctype:
+                conn_type = "Wi-Fi"
+                conn_name = cname
+            elif not conn_type:
+                conn_type = ctype
+                conn_name = cname
+    except Exception:
+        pass
+
+    if connected:
+        try:
+            p_ip = subprocess.run(
+                ["sh", "-c", "ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            ip_addr = (p_ip.stdout or "").strip()
+        except Exception:
+            pass
+
+    try:
+        p_dev = subprocess.run(
+            ["nmcli", "-t", "-f", "TYPE,STATE", "device"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        for raw in (p_dev.stdout or "").splitlines():
+            parts = _split_nmcli_terse(raw.strip())
+            if parts and parts[0].strip().lower() == "wifi":
+                wifi_available = True
+                break
+    except Exception:
+        pass
+
+    if wifi_available:
+        try:
+            rescan_mode = "yes" if rescan else "auto"
+            p_scan = subprocess.run(
+                ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", rescan_mode],
+                capture_output=True,
+                text=True,
+                timeout=14,
+                check=False,
+            )
+            by_ssid = {}
+            for raw in (p_scan.stdout or "").splitlines():
+                parts = _split_nmcli_terse(raw.strip())
+                if len(parts) < 4:
+                    continue
+                in_use = parts[0].strip() == "*"
+                ssid = parts[1].strip()
+                if not ssid:
+                    continue
+                try:
+                    signal = int(parts[2].strip() or 0)
+                except ValueError:
+                    signal = 0
+                sec = parts[3].strip() or "Open"
+                prev = by_ssid.get(ssid)
+                if prev is None or in_use or signal > prev["signal"]:
+                    by_ssid[ssid] = {
+                        "ssid": ssid,
+                        "signal": signal,
+                        "security": sec,
+                        "in_use": in_use,
+                    }
+            networks = sorted(by_ssid.values(), key=lambda x: (not x["in_use"], -x["signal"], x["ssid"].lower()))
+        except Exception:
+            pass
+
+    return {
+        "connected": connected,
+        "type": conn_type,
+        "name": conn_name,
+        "ip": ip_addr,
+        "wifi_available": wifi_available,
+        "networks": networks,
+    }
+
+
+def connect_wifi(ssid, security, password):
+    """Connect to a Wi-Fi network storing PSK system-wide (psk-flags=0) for installed OS handoff."""
+    ssid = str(ssid or "").strip()
+    security = str(security or "").strip()
+    password = str(password or "")
+    if not ssid:
+        return {"ok": False, "message": "Missing Wi-Fi SSID."}
+
+    is_open = security.lower() in ("", "open", "--", "none")
+    try:
+        if is_open:
+            proc = subprocess.run(
+                ["nmcli", "device", "wifi", "connect", ssid],
+                capture_output=True,
+                text=True,
+                timeout=25,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return {"ok": True, "message": f"Connected to {ssid}", "network": get_network_info(rescan=False)}
+            return {"ok": False, "message": (proc.stderr or proc.stdout or "Connection failed.").strip()}
+
+        if not password:
+            return {"ok": False, "message": f"Enter the Wi-Fi password for {ssid}."}
+
+        subprocess.run(
+            ["nmcli", "connection", "delete", "id", ssid],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            check=False,
+        )
+        add_proc = subprocess.run(
+            [
+                "nmcli", "connection", "add", "type", "wifi", "ifname", "*",
+                "con-name", ssid, "ssid", ssid,
+                "wifi-sec.key-mgmt", "wpa-psk",
+                "wifi-sec.psk", password,
+                "wifi-sec.psk-flags", "0",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if add_proc.returncode == 0:
+            up_proc = subprocess.run(
+                ["nmcli", "connection", "up", "id", ssid],
+                capture_output=True,
+                text=True,
+                timeout=25,
+                check=False,
+            )
+            if up_proc.returncode == 0:
+                return {"ok": True, "message": f"Connected to {ssid}", "network": get_network_info(rescan=False)}
+
+        # Fallback for WPA3-SAE or mixed security access points
+        subprocess.run(
+            ["nmcli", "connection", "delete", "id", ssid],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            check=False,
+        )
+        fb_proc = subprocess.run(
+            ["nmcli", "device", "wifi", "connect", ssid, "password", password],
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=False,
+        )
+        if fb_proc.returncode == 0:
+            subprocess.run(
+                ["nmcli", "connection", "modify", "id", ssid, "wifi-sec.psk-flags", "0"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                check=False,
+            )
+            return {"ok": True, "message": f"Connected to {ssid}", "network": get_network_info(rescan=False)}
+
+        err = (fb_proc.stderr or fb_proc.stdout or "Invalid Wi-Fi password or connection timeout.").strip()
+        return {"ok": False, "message": err}
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
+
+
 class InstallerHelperHandler(BaseHTTPRequestHandler):
     """HTTP request handler with CORS support for Cockpit/WebUI requests."""
 
@@ -187,10 +411,17 @@ class InstallerHelperHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path.rstrip("/") == "/disk-info":
+        parsed = urlparse(self.path)
+        clean_path = parsed.path.rstrip("/")
+        if clean_path == "/disk-info":
             self._send_json(200, get_disk_info())
             return
-        if self.path.rstrip("/") == "/health":
+        if clean_path == "/network-info":
+            qs = parse_qs(parsed.query)
+            rescan = (qs.get("rescan", ["0"])[0] == "1")
+            self._send_json(200, get_network_info(rescan=rescan))
+            return
+        if clean_path == "/health":
             self._send_json(200, {"status": "ok"})
             return
         self._send_json(404, {"error": "not_found"})
@@ -204,13 +435,18 @@ class InstallerHelperHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "invalid_json"})
             return
 
-        path = self.path.rstrip("/")
+        path = urlparse(self.path).path.rstrip("/")
         if path == "/set-disk-limit":
             try:
                 res = set_disk_limit(body.get("limit_gib"))
                 self._send_json(200, res)
             except Exception as exc:
                 self._send_json(400, {"error": str(exc)})
+            return
+
+        if path == "/wifi-connect":
+            res = connect_wifi(body.get("ssid"), body.get("security"), body.get("password"))
+            self._send_json(200 if res.get("ok") else 400, res)
             return
 
         if path == "/init-defaults":

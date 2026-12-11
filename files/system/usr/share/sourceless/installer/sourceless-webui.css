@@ -894,3 +894,346 @@ a {
 ::-webkit-scrollbar-thumb:hover {
     background: var(--sl-cyber-lime);
 }
+
+/* =========================================================
+ * Installer Live Wi-Fi & Network HUD Pill, Card & Modal
+ * ========================================================= */
+.sl-hud-net-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(115, 104, 247, 0.45);
+    background: rgba(96, 84, 242, 0.16);
+    color: var(--sl-text-main);
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.sl-hud-net-btn:hover {
+    background: rgba(96, 84, 242, 0.30);
+    border-color: var(--sl-cyber-lime);
+}
+
+.sl-hud-net-btn.sl-net-online {
+    border-color: rgba(167, 255, 82, 0.48);
+    background: rgba(167, 255, 82, 0.12);
+}
+
+.sl-net-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--sl-warning);
+    box-shadow: 0 0 8px var(--sl-warning);
+}
+
+.sl-hud-net-btn.sl-net-online .sl-net-dot {
+    background: var(--sl-cyber-lime);
+    box-shadow: 0 0 8px var(--sl-cyber-lime);
+}
+
+#sl-welcome-net-card {
+    margin-top: 18px;
+    padding: 14px 18px;
+    border-radius: var(--sl-radius-md);
+    background: rgba(13, 16, 27, 0.84);
+    border: 1px solid rgba(115, 104, 247, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.sl-welcome-net-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.sl-welcome-net-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--sl-warning);
+    box-shadow: 0 0 8px var(--sl-warning);
+}
+
+.sl-welcome-net-dot.sl-online {
+    background: var(--sl-cyber-lime);
+    box-shadow: 0 0 8px var(--sl-cyber-lime);
+}
+
+.sl-welcome-net-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--sl-text-main);
+}
+
+.sl-welcome-net-status {
+    font-size: 0.78rem;
+    color: var(--sl-text-muted);
+    margin-top: 2px;
+}
+
+.sl-net-ok-text {
+    color: var(--sl-cyber-lime) !important;
+    font-weight: 600;
+}
+
+.sl-net-hidden {
+    display: none !important;
+}
+
+.sl-net-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 10050;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+.sl-net-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(5, 7, 14, 0.76);
+    backdrop-filter: blur(8px);
+}
+
+.sl-net-dialog {
+    position: relative;
+    z-index: 1;
+    width: min(560px, 100%);
+    border-radius: var(--sl-radius-lg);
+    background:
+        linear-gradient(#0E121F, #0E121F) padding-box,
+        linear-gradient(135deg, rgba(167, 255, 82, 0.65), rgba(96, 84, 242, 0.75)) border-box;
+    border: 1.5px solid transparent;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78);
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.sl-net-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.sl-net-kicker {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    color: var(--sl-cyber-lime);
+}
+
+.sl-net-title {
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: var(--sl-text-main);
+    margin-top: 2px;
+}
+
+.sl-net-close {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid var(--sl-border-subtle);
+    background: transparent;
+    color: var(--sl-text-muted);
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+
+.sl-net-close:hover {
+    color: var(--sl-text-main);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.sl-net-summary-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: var(--sl-radius-sm);
+    background: rgba(22, 27, 46, 0.85);
+    border: 1px solid var(--sl-border-subtle);
+}
+
+.sl-net-modal-status {
+    font-size: 0.82rem;
+    color: var(--sl-text-main);
+}
+
+.sl-net-list {
+    max-height: 220px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px;
+    border-radius: var(--sl-radius-md);
+    background: #090C15;
+    border: 1px solid var(--sl-border-subtle);
+}
+
+.sl-net-empty {
+    padding: 20px 12px;
+    text-align: center;
+    font-size: 0.82rem;
+    color: var(--sl-text-muted);
+}
+
+.sl-net-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: rgba(22, 27, 46, 0.55);
+    color: var(--sl-text-main);
+    cursor: pointer;
+    text-align: left;
+}
+
+.sl-net-item:hover {
+    background: rgba(96, 84, 242, 0.22);
+    border-color: rgba(115, 104, 247, 0.45);
+}
+
+.sl-net-item-selected {
+    background: rgba(96, 84, 242, 0.34);
+    border-color: var(--sl-cyber-lime);
+}
+
+.sl-net-item-active {
+    border-color: rgba(167, 255, 82, 0.45);
+}
+
+.sl-net-ssid {
+    font-size: 0.88rem;
+    font-weight: 700;
+}
+
+.sl-net-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.75rem;
+    color: var(--sl-text-muted);
+}
+
+.sl-net-pill-ok {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(167, 255, 82, 0.16);
+    color: var(--sl-cyber-lime);
+    font-weight: 700;
+}
+
+.sl-net-pass-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--sl-radius-md);
+    background: rgba(22, 27, 46, 0.82);
+    border: 1px solid rgba(115, 104, 247, 0.42);
+}
+
+.sl-net-pass-label {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--sl-text-main);
+}
+
+.sl-net-pass-controls {
+    display: flex;
+    gap: 10px;
+}
+
+.sl-net-input {
+    flex: 1;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 155, 192, 0.35);
+    background: #090C15;
+    color: var(--sl-text-main);
+    font-size: 0.86rem;
+}
+
+.sl-net-input:focus {
+    outline: none;
+    border-color: var(--sl-cyber-lime);
+}
+
+.sl-net-btn-pri {
+    padding: 8px 16px;
+    border-radius: 9px;
+    border: none;
+    background: var(--sl-cyber-violet);
+    color: #FFFFFF;
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.sl-net-btn-pri:hover {
+    background: var(--sl-cyber-violet-hover);
+}
+
+.sl-net-btn-sec {
+    padding: 7px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--sl-border-subtle);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--sl-text-main);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.sl-net-btn-sec:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.sl-net-feedback {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--sl-text-main);
+}
+
+.sl-net-fb-ok {
+    color: var(--sl-cyber-lime);
+}
+
+.sl-net-fb-err {
+    color: var(--sl-danger);
+}
+
+.sl-net-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 0.74rem;
+    color: var(--sl-text-muted);
+    padding-top: 6px;
+    border-top: 1px solid var(--sl-border-subtle);
+}
+

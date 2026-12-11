@@ -25,6 +25,11 @@
     var cachedDiskInfo = null;
     var diskFetchInFlight = false;
     var diskLimitTimer = null;
+    var cachedNetInfo = null;
+    var netFetchInFlight = false;
+    var netPollTimer = null;
+    var selectedWifiNet = null;
+    var wifiConnectInFlight = false;
     var accountsSkipTimer = null;
     var accountsSkipAttempts = 0;
 
@@ -71,15 +76,366 @@
             '  <span class="sl-hud-subtitle">SYSTEM INSTALLER // DEPLOYMENT</span>' +
             "</div>" +
             '<div class="sl-hud-right">' +
+            '  <button type="button" id="sl-hud-net-btn" class="sl-hud-net-btn sl-net-offline" title="Configure Wi-Fi & Network">' +
+            '    <span class="sl-net-dot"></span>' +
+            '    <span id="sl-hud-net-label">Wi-Fi / Network</span>' +
+            '  </button>' +
+            '  <span class="sl-hud-divider"></span>' +
             '  <span id="sl-hud-date" class="sl-hud-date"></span>' +
             '  <span class="sl-hud-divider"></span>' +
             '  <span id="sl-hud-clock" class="sl-hud-clock"></span>' +
             "</div>";
 
         document.body.insertBefore(hud, document.body.firstChild);
+        var netBtn = document.getElementById("sl-hud-net-btn");
+        if (netBtn) {
+            netBtn.addEventListener("click", function () {
+                openNetworkModal();
+            });
+        }
         updateClock();
         if (!hudClockTimer) {
             hudClockTimer = window.setInterval(updateClock, 1000);
+        }
+        fetchNetworkInfo(false);
+        if (!netPollTimer) {
+            netPollTimer = window.setInterval(function () {
+                var modal = document.getElementById("sl-net-modal");
+                if (!modal || modal.classList.contains("sl-net-hidden")) {
+                    fetchNetworkInfo(false);
+                }
+            }, 12000);
+        }
+    }
+
+    /* =========================================================
+     * Live USB Installer Network & Wi-Fi Manager (HUD + Welcome)
+     * ========================================================= */
+    function escapeHtml(str) {
+        return String(str || "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    function updateNetworkBadges(info) {
+        var btn = document.getElementById("sl-hud-net-btn");
+        var lbl = document.getElementById("sl-hud-net-label");
+        var connected = !!(info && info.connected);
+        if (btn && lbl) {
+            btn.classList.toggle("sl-net-online", connected);
+            btn.classList.toggle("sl-net-offline", !connected);
+            if (connected) {
+                var shortName = (info.name || info.type || "Online");
+                if (shortName.length > 20) shortName = shortName.slice(0, 19) + "…";
+                lbl.textContent = (info.type || "Net") + ": " + shortName;
+            } else {
+                lbl.textContent = "Connect Wi-Fi";
+            }
+        }
+
+        var wStatus = document.getElementById("sl-welcome-net-status");
+        var wAction = document.getElementById("sl-welcome-net-btn");
+        var wDot = document.getElementById("sl-welcome-net-dot");
+        if (wStatus && wAction) {
+            if (connected) {
+                wStatus.textContent = "Connected via " + (info.type || "Network") + ": " + (info.name || "Active") + (info.ip ? " (" + info.ip + ")" : "");
+                wStatus.classList.add("sl-net-ok-text");
+                wAction.textContent = "Change Network";
+                if (wDot) wDot.classList.add("sl-online");
+            } else {
+                wStatus.textContent = (info && info.wifi_available)
+                    ? "Not connected — connect Wi-Fi now so your installed OS starts online automatically."
+                    : "Offline — connect an Ethernet cable or Wi-Fi adapter, or continue offline.";
+                wStatus.classList.remove("sl-net-ok-text");
+                wAction.textContent = "Configure Wi-Fi";
+                if (wDot) wDot.classList.remove("sl-online");
+            }
+        }
+    }
+
+    function fetchNetworkInfo(rescan) {
+        if (netFetchInFlight) return;
+        netFetchInFlight = true;
+        var rescanBtn = document.getElementById("sl-net-rescan-btn");
+        if (rescanBtn) {
+            rescanBtn.disabled = true;
+            rescanBtn.textContent = "Scanning...";
+        }
+        window.fetch(HELPER_URL + "/network-info" + (rescan ? "?rescan=1" : ""), { method: "GET" })
+            .then(function (resp) { return resp.json(); })
+            .then(function (data) {
+                cachedNetInfo = data;
+                netFetchInFlight = false;
+                if (rescanBtn) {
+                    rescanBtn.disabled = false;
+                    rescanBtn.textContent = "Rescan Wi-Fi";
+                }
+                updateNetworkBadges(data);
+                renderNetworkModalContent(data);
+            })
+            .catch(function () {
+                netFetchInFlight = false;
+                if (rescanBtn) {
+                    rescanBtn.disabled = false;
+                    rescanBtn.textContent = "Rescan Wi-Fi";
+                }
+            });
+    }
+
+    function ensureNetworkModal() {
+        var existing = document.getElementById("sl-net-modal");
+        if (existing) return existing;
+
+        var modal = document.createElement("div");
+        modal.id = "sl-net-modal";
+        modal.className = "sl-net-modal sl-net-hidden";
+        modal.innerHTML =
+            '<div class="sl-net-backdrop"></div>' +
+            '<div class="sl-net-dialog">' +
+            '  <div class="sl-net-dialog-head">' +
+            '    <div>' +
+            '      <div class="sl-net-kicker">LIVE INSTALLER CONNECTIVITY</div>' +
+            '      <div class="sl-net-title">Network &amp; Wi-Fi Setup</div>' +
+            '    </div>' +
+            '    <button type="button" id="sl-net-close-btn" class="sl-net-close" aria-label="Close">✕</button>' +
+            '  </div>' +
+            '  <div class="sl-net-summary-bar">' +
+            '    <span id="sl-net-modal-status" class="sl-net-modal-status">Checking network interfaces...</span>' +
+            '    <button type="button" id="sl-net-rescan-btn" class="sl-net-btn-sec">Rescan Wi-Fi</button>' +
+            '  </div>' +
+            '  <div id="sl-net-list" class="sl-net-list"></div>' +
+            '  <div id="sl-net-pass-row" class="sl-net-pass-row sl-net-hidden">' +
+            '    <div class="sl-net-pass-label" id="sl-net-pass-label">Wi-Fi Password</div>' +
+            '    <div class="sl-net-pass-controls">' +
+            '      <input type="password" id="sl-net-pass-input" class="sl-net-input" placeholder="Enter Wi-Fi password..." autocomplete="off" />' +
+            '      <button type="button" id="sl-net-connect-btn" class="sl-net-btn-pri">Connect</button>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div id="sl-net-feedback" class="sl-net-feedback sl-net-hidden"></div>' +
+            '  <div class="sl-net-foot">' +
+            '    <span>Saved Wi-Fi profiles are automatically copied into your installed SourceLess OS.</span>' +
+            '    <button type="button" id="sl-net-done-btn" class="sl-net-btn-sec">Done</button>' +
+            '  </div>' +
+            '</div>';
+
+        document.body.appendChild(modal);
+
+        function closeModal() {
+            modal.classList.add("sl-net-hidden");
+        }
+        modal.querySelector(".sl-net-backdrop").addEventListener("click", closeModal);
+        document.getElementById("sl-net-close-btn").addEventListener("click", closeModal);
+        document.getElementById("sl-net-done-btn").addEventListener("click", closeModal);
+        document.getElementById("sl-net-rescan-btn").addEventListener("click", function () {
+            fetchNetworkInfo(true);
+        });
+        document.getElementById("sl-net-connect-btn").addEventListener("click", submitWifiConnect);
+        document.getElementById("sl-net-pass-input").addEventListener("keydown", function (ev) {
+            if (ev.key === "Enter") {
+                ev.preventDefault();
+                submitWifiConnect();
+            }
+        });
+        return modal;
+    }
+
+    function openNetworkModal() {
+        var modal = ensureNetworkModal();
+        modal.classList.remove("sl-net-hidden");
+        if (cachedNetInfo) {
+            renderNetworkModalContent(cachedNetInfo);
+        }
+        fetchNetworkInfo(true);
+    }
+
+    function renderNetworkModalContent(info) {
+        var modal = document.getElementById("sl-net-modal");
+        if (!modal || !info) return;
+
+        var statusEl = document.getElementById("sl-net-modal-status");
+        if (statusEl) {
+            if (info.connected) {
+                statusEl.textContent = "Connected via " + (info.type || "Network") + ": " + (info.name || "Active") + (info.ip ? " • " + info.ip : "");
+                statusEl.classList.add("sl-net-ok-text");
+            } else if (info.wifi_available) {
+                statusEl.textContent = "Offline — select a Wi-Fi network below to connect.";
+                statusEl.classList.remove("sl-net-ok-text");
+            } else {
+                statusEl.textContent = "No Wi-Fi adapter detected — plug in Ethernet or continue offline.";
+                statusEl.classList.remove("sl-net-ok-text");
+            }
+        }
+
+        var listEl = document.getElementById("sl-net-list");
+        if (!listEl) return;
+        var nets = info.networks || [];
+        if (!nets.length) {
+            listEl.innerHTML = '<div class="sl-net-empty">' +
+                (info.wifi_available ? "No Wi-Fi networks detected yet. Click Rescan Wi-Fi." : "Wi-Fi hardware unavailable in this environment.") +
+                "</div>";
+            return;
+        }
+
+        var html = "";
+        for (var i = 0; i < nets.length; i++) {
+            var n = nets[i];
+            var activeCls = n.in_use ? " sl-net-item-active" : "";
+            var selCls = (selectedWifiNet && selectedWifiNet.ssid === n.ssid) ? " sl-net-item-selected" : "";
+            html +=
+                '<button type="button" class="sl-net-item' + activeCls + selCls + '" data-idx="' + i + '">' +
+                '  <span class="sl-net-ssid">' + escapeHtml(n.ssid) + "</span>" +
+                '  <span class="sl-net-meta">' +
+                (n.in_use ? '<span class="sl-net-pill-ok">Connected</span>' : "") +
+                '    <span class="sl-net-sec">' + escapeHtml(n.security || "Open") + "</span>" +
+                '    <span class="sl-net-sig">' + escapeHtml(String(n.signal || 0)) + "%</span>" +
+                "  </span>" +
+                "</button>";
+        }
+        listEl.innerHTML = html;
+
+        var items = listEl.querySelectorAll(".sl-net-item");
+        for (var k = 0; k < items.length; k++) {
+            items[k].addEventListener("click", function () {
+                var idx = parseInt(this.getAttribute("data-idx"), 10);
+                var picked = nets[idx];
+                if (!picked) return;
+                selectedWifiNet = picked;
+                var all = listEl.querySelectorAll(".sl-net-item");
+                for (var m = 0; m < all.length; m++) all[m].classList.remove("sl-net-item-selected");
+                this.classList.add("sl-net-item-selected");
+
+                var fb = document.getElementById("sl-net-feedback");
+                if (fb) fb.classList.add("sl-net-hidden");
+
+                var passRow = document.getElementById("sl-net-pass-row");
+                var passLbl = document.getElementById("sl-net-pass-label");
+                var passInp = document.getElementById("sl-net-pass-input");
+                if (picked.in_use) {
+                    if (passRow) passRow.classList.add("sl-net-hidden");
+                    return;
+                }
+                var isOpen = /^(|open|--|none)$/i.test(picked.security || "");
+                if (passRow) passRow.classList.remove("sl-net-hidden");
+                if (passLbl) passLbl.textContent = isOpen ? ("Connect to open network: " + picked.ssid) : ("Password for " + picked.ssid);
+                if (passInp) {
+                    passInp.value = "";
+                    passInp.style.display = isOpen ? "none" : "";
+                    if (!isOpen) passInp.focus();
+                }
+            });
+        }
+    }
+
+    function submitWifiConnect() {
+        if (!selectedWifiNet || wifiConnectInFlight) return;
+        var passInp = document.getElementById("sl-net-pass-input");
+        var btn = document.getElementById("sl-net-connect-btn");
+        var fb = document.getElementById("sl-net-feedback");
+        var isOpen = /^(|open|--|none)$/i.test(selectedWifiNet.security || "");
+        var pw = passInp ? passInp.value : "";
+
+        if (!isOpen && !pw) {
+            if (fb) {
+                fb.textContent = "Please enter the Wi-Fi password for " + selectedWifiNet.ssid + ".";
+                fb.className = "sl-net-feedback sl-net-fb-err";
+            }
+            return;
+        }
+
+        wifiConnectInFlight = true;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "Connecting...";
+        }
+        if (fb) {
+            fb.textContent = "Connecting to " + selectedWifiNet.ssid + "...";
+            fb.className = "sl-net-feedback";
+        }
+
+        window.fetch(HELPER_URL + "/wifi-connect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                ssid: selectedWifiNet.ssid,
+                security: selectedWifiNet.security || "",
+                password: pw
+            })
+        })
+            .then(function (resp) { return resp.json(); })
+            .then(function (data) {
+                wifiConnectInFlight = false;
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = "Connect";
+                }
+                if (data && data.ok) {
+                    if (fb) {
+                        fb.textContent = data.message || ("Connected to " + selectedWifiNet.ssid);
+                        fb.className = "sl-net-feedback sl-net-fb-ok";
+                    }
+                    if (passInp) passInp.value = "";
+                    var passRow = document.getElementById("sl-net-pass-row");
+                    if (passRow) passRow.classList.add("sl-net-hidden");
+                    if (data.network) {
+                        cachedNetInfo = data.network;
+                        updateNetworkBadges(data.network);
+                        renderNetworkModalContent(data.network);
+                    } else {
+                        fetchNetworkInfo(false);
+                    }
+                } else if (fb) {
+                    fb.textContent = (data && data.message) ? data.message : "Wi-Fi connection failed.";
+                    fb.className = "sl-net-feedback sl-net-fb-err";
+                }
+            })
+            .catch(function () {
+                wifiConnectInFlight = false;
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = "Connect";
+                }
+                if (fb) {
+                    fb.textContent = "Installer network helper did not respond.";
+                    fb.className = "sl-net-feedback sl-net-fb-err";
+                }
+            });
+    }
+
+    function enhanceWelcomeNetworkCard(stepKey) {
+        var existing = document.getElementById("sl-welcome-net-card");
+        if (stepKey !== "welcome") {
+            if (existing) existing.remove();
+            return;
+        }
+        var mainBody = document.querySelector(".pf-v6-c-wizard__main-body, .pf-v5-c-wizard__main-body");
+        if (!mainBody) return;
+        if (existing) {
+            if (cachedNetInfo) updateNetworkBadges(cachedNetInfo);
+            return;
+        }
+
+        var card = document.createElement("div");
+        card.id = "sl-welcome-net-card";
+        card.innerHTML =
+            '<div class="sl-welcome-net-left">' +
+            '  <span id="sl-welcome-net-dot" class="sl-welcome-net-dot"></span>' +
+            '  <div>' +
+            '    <div class="sl-welcome-net-title">Network &amp; Wi-Fi (Optional)</div>' +
+            '    <div id="sl-welcome-net-status" class="sl-welcome-net-status">Checking network connection...</div>' +
+            '  </div>' +
+            '</div>' +
+            '<button type="button" id="sl-welcome-net-btn" class="sl-net-btn-pri">Configure Wi-Fi</button>';
+
+        mainBody.appendChild(card);
+        document.getElementById("sl-welcome-net-btn").addEventListener("click", function () {
+            openNetworkModal();
+        });
+        if (cachedNetInfo) {
+            updateNetworkBadges(cachedNetInfo);
+        } else {
+            fetchNetworkInfo(false);
         }
     }
 
@@ -119,7 +475,7 @@
                 if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA" || tag === "INPUT") {
                     return NodeFilter.FILTER_REJECT;
                 }
-                if (parent.closest && parent.closest("#sl-cyber-hud")) {
+                if (parent.closest && (parent.closest("#sl-cyber-hud") || parent.closest("#sl-net-modal") || parent.closest("#sl-welcome-net-card"))) {
                     return NodeFilter.FILTER_REJECT;
                 }
                 if (/(fedora|kinoite|sourceless-setup|sourceless setup)/i.test(node.nodeValue || "")) {
@@ -788,6 +1144,7 @@
             hideAccountStepperAndRoot();
             scrubBrandingAndStagingName();
             enhanceWelcomeLanguageDropdown(stepKey);
+            enhanceWelcomeNetworkCard(stepKey);
             enhanceInstallMethodDiskCard(stepKey);
             handleCreateAccountAutoSkip(stepKey);
         } finally {
@@ -837,7 +1194,7 @@
                 if (
                     target &&
                     target.closest &&
-                    (target.closest("#sl-cyber-hud") || target.closest("#sl-disk-allocation-card") || target.closest("#sl-skip-overlay"))
+                    (target.closest("#sl-cyber-hud") || target.closest("#sl-disk-allocation-card") || target.closest("#sl-skip-overlay") || target.closest("#sl-net-modal") || target.closest("#sl-welcome-net-card"))
                 ) {
                     continue;
                 }
