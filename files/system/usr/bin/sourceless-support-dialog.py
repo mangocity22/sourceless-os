@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """PyQt6 confirmation prompt displayed to the desktop user before starting a RustDesk support session."""
 
-import configparser
 import os
 import sys
 
@@ -27,16 +26,9 @@ def _is_lunaria_light_theme():
     try:
         with open(conf_path, "r", encoding="utf-8", errors="ignore") as fh:
             raw = fh.read().strip()
-        if "SourcelessLunaria" in raw:
-            return True
-        cfg = configparser.ConfigParser()
-        cfg.read_string(raw)
-        for sec in cfg.sections():
-            if "SourcelessLunaria" in str(dict(cfg.items(sec)).values()):
-                return True
+        return "SourcelessLunaria" in raw
     except OSError:
-        pass
-    return False
+        return False
 
 
 class SupportDialog(QDialog):
@@ -289,6 +281,7 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     dialog = SupportDialog()
 
-    # Exit 0 when approved, 1 when declined, closed, or timed out
-    sys.exit(0 if dialog.exec() else 1)
+    # Exit 0 when approved, 10 when explicitly declined/closed/timed out
+    # (reserves exit code 1 for unexpected Python crashes so caller can fall back)
+    sys.exit(0 if dialog.exec() else 10)
 

@@ -456,8 +456,8 @@ PYEOF
             /usr/bin/sourceless-support-dialog.py
         DIALOG_RC=$?
 
-        # Fallback to kdialog if PyQt6 dialog failed to start cleanly (exit code > 1 and not timeout 124)
-        if [ "$DIALOG_RC" -gt 1 ] && [ "$DIALOG_RC" -ne 124 ] && command -v kdialog >/dev/null 2>&1; then
+        # Fallback to kdialog if PyQt6 dialog crashed (any non-zero exit other than explicit decline=10 or timeout=124)
+        if [ "$DIALOG_RC" -ne 0 ] && [ "$DIALOG_RC" -ne 10 ] && [ "$DIALOG_RC" -ne 124 ] && command -v kdialog >/dev/null 2>&1; then
             echo "[SourceLess Support] PyQt6 dialog failed (rc=${DIALOG_RC}), falling back to kdialog" >&2
             timeout 95 runuser -u "$ACTIVE_USER" -- env \
                 HOME="$ACTIVE_HOME" \
