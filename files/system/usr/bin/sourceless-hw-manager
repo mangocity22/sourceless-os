@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -402,6 +403,7 @@ def check_security_and_mok():
 
     cert_path = find_mok_cert()
     mok_enrolled = False
+    mok_pending = False
     if cert_path:
         rc_t, out_t, err_t = run_cmd(["mokutil", "--test-key", cert_path], timeout=4)
         combined = f"{out_t}\n{err_t}".lower()
@@ -410,11 +412,17 @@ def check_security_and_mok():
         elif rc_t != 0 and "not enrolled" not in combined and not sb_enabled:
             mok_enrolled = False
 
+    if not mok_enrolled:
+        rc_new, out_new, _ = run_cmd(["mokutil", "--list-new"], timeout=4)
+        if rc_new == 0 and ("ublue" in out_new.lower() or "akmods" in out_new.lower() or "subject:" in out_new.lower()):
+            mok_pending = True
+
     return {
         "lockdown_enforced": lockdown_enforced,
         "secure_boot_enabled": sb_enabled,
         "mok_cert_path": cert_path,
         "mok_enrolled": mok_enrolled,
+        "mok_pending": mok_pending,
     }
 
 
@@ -699,7 +707,10 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
     # Determine overall hardware health status
     if nvidia_mok_required:
         status = "mok_required"
-        headline = "NVIDIA GPU Detected — Secure Boot MOK Authorization Needed"
+        if sec.get("mok_pending"):
+            headline = "NVIDIA MOK Queued — Restart Required (Password: sourceless)"
+        else:
+            headline = "NVIDIA GPU Detected — Secure Boot MOK Authorization Needed"
     elif nvidia_error:
         status = "warning"
         headline = f"NVIDIA Driver Warning: {nvidia_error[:90]}"
@@ -763,6 +774,7 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
         "nvidia_active": nvidia_active,
         "nvidia_mok_required": nvidia_mok_required,
         "nvidia_mok_enrolled": sec["mok_enrolled"],
+        "nvidia_mok_pending": sec.get("mok_pending", False),
         "secure_boot_enabled": sec["secure_boot_enabled"],
         "lockdown_enforced": sec["lockdown_enforced"],
         "gpu_env": gpu_env,
@@ -875,10 +887,21 @@ def cmd_safe_eject_egpu(force=False):
 
 
 def cmd_enroll_mok():
-    """Import Universal Blue akmods MOK certificate so signed NVIDIA modules load under Secure Boot + lockdown."""
+    """Import Universal Blue akmods MOK certificate non-interactively via --hash-file."""
     sec = check_security_and_mok()
     if sec["mok_enrolled"]:
         return {"ok": True, "already_enrolled": True, "message": "NVIDIA Secure Boot MOK key is already enrolled."}
+    if sec["mok_pending"]:
+        return {
+            "ok": True,
+            "already_enrolled": False,
+            "pending": True,
+            "password": MOK_ENROLL_PASSWORD,
+            "message": (
+                f"MOK key is already queued for next reboot. Restart your PC, select 'Enroll MOK' -> 'Continue' -> 'Yes', "
+                f"and enter password '{MOK_ENROLL_PASSWORD}' once."
+            ),
+        }
     if not sec["mok_cert_path"]:
         return {"ok": False, "message": "NVIDIA MOK certificate not found on this system."}
     if not sec["secure_boot_enabled"]:
@@ -887,14 +910,36 @@ def cmd_enroll_mok():
             "message": "Secure Boot is currently OFF in UEFI BIOS. Enable Secure Boot in BIOS first, then click Authorize NVIDIA Driver.",
         }
 
-    pw_stream = f"{MOK_ENROLL_PASSWORD}\n{MOK_ENROLL_PASSWORD}\n"
-    rc, out, err = run_cmd(["mokutil", "--import", sec["mok_cert_path"]], timeout=10, input_text=pw_stream)
+    # Generate password hash cleanly (mokutil --import requires a TTY unless --hash-file is used)
+    rc_h, hash_out, hash_err = run_cmd(["mokutil", f"--generate-hash={MOK_ENROLL_PASSWORD}"], timeout=8)
+    hash_line = (hash_out or "").strip().splitlines()
+    hash_val = hash_line[-1].strip() if hash_line else ""
+    if rc_h != 0 or not hash_val:
+        return {"ok": False, "message": f"Failed to generate MOK password hash: {hash_err or hash_out or rc_h}"}
+
+    tmp_path = ""
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix="sl-mok-", suffix=".hash", dir="/run")
+        os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(hash_val + "\n")
+        rc, out, err = run_cmd(["mokutil", "--import", sec["mok_cert_path"], "--hash-file", tmp_path], timeout=12)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
     if rc != 0:
         return {"ok": False, "message": f"mokutil import failed: {err or out or rc}"}
 
+    # Refresh persisted profile immediately so Control Center reflects mok_pending=True
+    build_and_apply_profile(is_boot=False, notify_on_change=False)
     return {
         "ok": True,
         "already_enrolled": False,
+        "pending": True,
         "password": MOK_ENROLL_PASSWORD,
         "message": (
             f"MOK key queued for next reboot. Restart your PC, select 'Enroll MOK' -> 'Continue' -> 'Yes', "

@@ -378,6 +378,9 @@ if id sourceless-setup >/dev/null 2>&1; then
 fi
 
 # 3. Repair user skeleton, Plasma panel layout, lock screen config, permissions, and SELinux labels across all real users
+if ! grep -q '^users:' /etc/group 2>/dev/null; then
+    grep '^users:' /usr/lib/group >> /etc/group 2>/dev/null || echo 'users:x:100:' >> /etc/group
+fi
 for USER_HOME in /var/home/*; do
     [ -d "$USER_HOME" ] || continue
     TARGET_USER=$(basename "$USER_HOME")
@@ -385,6 +388,7 @@ for USER_HOME in /var/home/*; do
         liveuser|sourceless-setup|lost+found) continue ;;
     esac
     id "$TARGET_USER" >/dev/null 2>&1 || continue
+    usermod -aG users "$TARGET_USER" 2>/dev/null || true
 
     # Populate missing skeleton files (e.g. .bashrc)
     if [ ! -f "${USER_HOME}/.bashrc" ]; then

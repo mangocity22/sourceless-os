@@ -2267,12 +2267,14 @@ ApplicationWindow {
 
                             // Conditional Secure Boot MOK enrollment prompt for signed NVIDIA driver
                             Rectangle {
-                                visible: backend ? backend.nvidiaMokRequired : false
+                                visible: backend ? (backend.nvidiaMokRequired || (backend.secureBootEnabled && !backend.nvidiaMokEnrolled)) : false
                                 Layout.fillWidth: true
                                 implicitHeight: mokBannerLayout.implicitHeight + 22
                                 radius: 10
-                                color: Qt.rgba(root.statusAmber.r, root.statusAmber.g, root.statusAmber.b, 0.14)
-                                border.color: root.statusAmber
+                                color: (backend && backend.nvidiaMokPending)
+                                    ? Qt.rgba(root.statusGreen.r, root.statusGreen.g, root.statusGreen.b, 0.14)
+                                    : Qt.rgba(root.statusAmber.r, root.statusAmber.g, root.statusAmber.b, 0.14)
+                                border.color: (backend && backend.nvidiaMokPending) ? root.statusGreen : root.statusAmber
                                 border.width: 1
 
                                 RowLayout {
@@ -2287,27 +2289,43 @@ ApplicationWindow {
                                         Label {
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
-                                            text: "NVIDIA GPU Detected — One-Time Secure Boot Authorization Required"
-                                            color: root.statusAmber
+                                            text: (backend && backend.nvidiaMokPending)
+                                                ? "NVIDIA MOK Key Queued — Restart Required"
+                                                : (backend && backend.nvidiaMokRequired
+                                                    ? "NVIDIA GPU Detected — One-Time Secure Boot Authorization Required"
+                                                    : "Pre-Authorize NVIDIA Driver for Secure Boot (eGPU / Mind Graphics Ready)")
+                                            color: (backend && backend.nvidiaMokPending) ? root.statusGreen : root.statusAmber
                                             font.pixelSize: 13
                                             font.bold: true
                                         }
                                         Label {
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
-                                            text: (backend && backend.secureBootEnabled)
-                                                ? "Kernel Lockdown keeps your system protected. Authorize the signed NVIDIA MOK key once (password: sourceless on the blue MOK screen after restart)."
-                                                : "Secure Boot is currently OFF in UEFI BIOS. Enable Secure Boot in BIOS, then click Authorize NVIDIA Driver to enroll the signed MOK key."
+                                            text: {
+                                                if (!backend) return ""
+                                                if (backend.nvidiaMokPending)
+                                                    return "Restart your PC now. On the blue MOK Manager screen choose 'Enroll MOK' -> 'Continue' -> 'Yes', enter password 'sourceless', and reboot."
+                                                if (backend.secureBootEnabled)
+                                                    return "Kernel Lockdown keeps your system protected. Click Authorize once so signed NVIDIA open drivers can load (password on blue MOK screen: sourceless)."
+                                                return "Secure Boot is currently OFF in UEFI BIOS. Enable Secure Boot in BIOS, then click Authorize NVIDIA (MOK)."
+                                            }
                                             color: root.textMain
                                             font.pixelSize: 12
                                         }
                                     }
 
                                     ActionButton {
-                                        labelText: backend && backend.hwBusy ? "Working..." : "Authorize NVIDIA (MOK)"
+                                        labelText: {
+                                            if (backend && backend.hwBusy) return "Working..."
+                                            if (backend && backend.nvidiaMokPending) return "Restart Now"
+                                            return "Authorize NVIDIA (MOK)"
+                                        }
                                         primary: true
                                         enabled: backend ? !backend.hwBusy : true
-                                        onTriggered: backend.enrollNvidiaMok()
+                                        onTriggered: {
+                                            if (backend && backend.nvidiaMokPending) backend.rebootForUpdate()
+                                            else backend.enrollNvidiaMok()
+                                        }
                                     }
                                 }
                             }

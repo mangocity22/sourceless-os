@@ -64,6 +64,7 @@ class SystemBackend : public QObject
     Q_PROPERTY(bool nvidiaActive READ nvidiaActive NOTIFY hardwareChanged)
     Q_PROPERTY(bool nvidiaMokRequired READ nvidiaMokRequired NOTIFY hardwareChanged)
     Q_PROPERTY(bool nvidiaMokEnrolled READ nvidiaMokEnrolled NOTIFY hardwareChanged)
+    Q_PROPERTY(bool nvidiaMokPending READ nvidiaMokPending NOTIFY hardwareChanged)
     Q_PROPERTY(bool secureBootEnabled READ secureBootEnabled NOTIFY hardwareChanged)
     Q_PROPERTY(QString gamingStackSummary READ gamingStackSummary NOTIFY hardwareChanged)
     Q_PROPERTY(QStringList missingFirmwareList READ missingFirmwareList NOTIFY hardwareChanged)
@@ -230,6 +231,7 @@ public:
     bool nvidiaActive() const { return m_nvidiaActive; }
     bool nvidiaMokRequired() const { return m_nvidiaMokRequired; }
     bool nvidiaMokEnrolled() const { return m_nvidiaMokEnrolled; }
+    bool nvidiaMokPending() const { return m_nvidiaMokPending; }
     bool secureBootEnabled() const { return m_secureBootEnabled; }
     QString gamingStackSummary() const { return m_gamingStackSummary; }
     QStringList missingFirmwareList() const { return m_missingFirmwareList; }
@@ -568,6 +570,7 @@ private:
     bool m_nvidiaActive = false;
     bool m_nvidiaMokRequired = false;
     bool m_nvidiaMokEnrolled = false;
+    bool m_nvidiaMokPending = false;
     bool m_secureBootEnabled = false;
     QString m_gamingStackSummary = QStringLiteral("Checking Vulkan / GameMode...");
     QStringList m_missingFirmwareList;

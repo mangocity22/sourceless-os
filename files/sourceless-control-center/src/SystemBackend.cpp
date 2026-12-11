@@ -3227,6 +3227,7 @@ void SystemBackend::refreshHardware()
         bool nvidiaActive = false;
         bool nvidiaMokRequired = false;
         bool nvidiaMokEnrolled = false;
+        bool nvidiaMokPending = false;
         bool secureBootEnabled = false;
         QString gamingSummary;
         QStringList missingFirmware;
@@ -3265,6 +3266,7 @@ void SystemBackend::refreshHardware()
             snap.nvidiaActive = obj.value(QStringLiteral("nvidia_active")).toBool(false);
             snap.nvidiaMokRequired = obj.value(QStringLiteral("nvidia_mok_required")).toBool(false);
             snap.nvidiaMokEnrolled = obj.value(QStringLiteral("nvidia_mok_enrolled")).toBool(false);
+            snap.nvidiaMokPending = obj.value(QStringLiteral("nvidia_mok_pending")).toBool(false);
             snap.secureBootEnabled = obj.value(QStringLiteral("secure_boot_enabled")).toBool(false);
 
             const QJsonObject gaming = obj.value(QStringLiteral("gaming")).toObject();
@@ -3314,6 +3316,7 @@ void SystemBackend::refreshHardware()
             m_nvidiaActive = snap.nvidiaActive;
             m_nvidiaMokRequired = snap.nvidiaMokRequired;
             m_nvidiaMokEnrolled = snap.nvidiaMokEnrolled;
+            m_nvidiaMokPending = snap.nvidiaMokPending;
             m_secureBootEnabled = snap.secureBootEnabled;
             m_gamingStackSummary = std::move(snap.gamingSummary);
             m_missingFirmwareList = std::move(snap.missingFirmware);
@@ -3418,18 +3421,24 @@ void SystemBackend::enrollNvidiaMok()
     runAsyncTask(
         QStringLiteral("hwMok"),
         [this]() {
-            return runCommandCancellable(QStringLiteral("sudo"),
-                {QStringLiteral("-n"), QStringLiteral("/usr/bin/sourceless-hw-manager"), QStringLiteral("enroll-mok")}, 12000);
+            return runCommandCancellable(QStringLiteral("sh"),
+                {QStringLiteral("-c"),
+                 QStringLiteral("sudo -n /usr/bin/sourceless-hw-manager enroll-mok 2>&1")}, 15000);
         },
         [this](const QString &out) {
             m_hwBusy = false;
             emit hardwareChanged();
             refreshHardware();
             const QJsonDocument doc = QJsonDocument::fromJson(out.toUtf8());
-            const QString msg = doc.isObject()
-                ? doc.object().value(QStringLiteral("message")).toString()
-                : QStringLiteral("MOK enrollment request completed");
-            notifyStatus(msg.isEmpty() ? QStringLiteral("MOK enrollment request completed") : msg);
+            if (doc.isObject()) {
+                const QString msg = doc.object().value(QStringLiteral("message")).toString();
+                notifyStatus(msg.isEmpty() ? QStringLiteral("MOK enrollment request completed") : msg);
+            } else {
+                const QString trimmed = out.trimmed();
+                notifyStatus(trimmed.isEmpty()
+                    ? QStringLiteral("MOK enrollment failed: privilege check or helper did not respond")
+                    : QStringLiteral("MOK error: ") + trimmed.left(180));
+            }
         });
 }
 
