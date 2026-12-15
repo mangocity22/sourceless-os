@@ -61,6 +61,14 @@ NET_CLASSES = {"0200", "0280"}
 AUDIO_CLASSES = {"0401", "0403"}
 
 
+def is_safe_mode():
+    """Return True if the kernel booted with sourceless.safemode=1."""
+    try:
+        return "sourceless.safemode=1" in Path("/proc/cmdline").read_text(encoding="utf-8").split()
+    except OSError:
+        return False
+
+
 def run_cmd(args, timeout=8, input_text=None):
     """Run an external command safely without a shell."""
     try:
@@ -854,10 +862,11 @@ def trigger_flatpak_gl_sync_async():
 
 def build_and_apply_profile(is_boot=False, notify_on_change=False):
     """Run full hardware probe, conditional NVIDIA loading, GPU routing, and profile save."""
+    safe_mode = is_safe_mode()
     cfg = load_hw_config()
     gpu_mode = cfg.get("gpu_mode", "auto_dgpu")
     power_profile = cfg.get("power_profile", "balanced")
-    if is_boot:
+    if is_boot and not safe_mode:
         apply_power_profile(power_profile, is_boot=True)
     prev_profile = {}
     try:
@@ -881,7 +890,10 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
     nvidia_mok_required = False
     nvidia_error = ""
 
-    if nvidia_present:
+    if safe_mode:
+        # Never load proprietary GPU drivers or sync Flatpak GL during Safe Mode recovery
+        manage_nvidia_services(False)
+    elif nvidia_present:
         if sec["lockdown_enforced"] and not sec["mok_enrolled"]:
             nvidia_mok_required = True
             manage_nvidia_services(False)
@@ -906,10 +918,15 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
 
     manage_platform_services(cpu_vendor, virt)
 
-    drm_map = detect_drm_map(all_gpus)
-    gpu_env, routing_label, primary_gpu_name = compute_gpu_env(
-        igpus, dgpus, gpu_mode=gpu_mode, drm_map=drm_map, nvidia_active=nvidia_active
-    )
+    if safe_mode:
+        gpu_env = {}
+        routing_label = "Safe Mode Active (iGPU / Recovery Fallback)"
+        primary_gpu_name = igpus[0]["name"] if igpus else (all_gpus[0]["name"] if all_gpus else "Software Fallback (Safe Mode)")
+    else:
+        drm_map = detect_drm_map(all_gpus)
+        gpu_env, routing_label, primary_gpu_name = compute_gpu_env(
+            igpus, dgpus, gpu_mode=gpu_mode, drm_map=drm_map, nvidia_active=nvidia_active
+        )
     write_gpu_env_files(gpu_env)
     if not is_boot:
         sync_active_user_environments(gpu_env)
@@ -918,7 +935,10 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
     gaming = probe_gaming_stack()
 
     # Determine overall hardware health status
-    if nvidia_mok_required:
+    if safe_mode:
+        status = "safe_mode"
+        headline = "Safe Mode Active (iGPU / Recovery Fallback)"
+    elif nvidia_mok_required:
         status = "mok_required"
         if sec.get("mok_pending"):
             headline = "NVIDIA MOK Queued — Restart Required (Password: sourceless)"
@@ -961,12 +981,13 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
                 "name": d["name"],
                 "bdf": d["bdf"],
                 "vendor": d["vendor"],
-                "driver": d["driver_in_use"] or ("nvidia-open (MOK required)" if d["vendor"] == "nvidia" and nvidia_mok_required else "unbound"),
+                "driver": d["driver_in_use"] or ("blacklisted (Safe Mode)" if safe_mode and d["vendor"] == "nvidia" else ("nvidia-open (MOK required)" if d["vendor"] == "nvidia" and nvidia_mok_required else "unbound")),
             })
 
     profile = {
         "updated_ts": int(time.time()),
         "hardware_hash": hw_hash,
+        "safe_mode": safe_mode,
         "platform": product_hint or "Standard PC",
         "virtualization": virt,
         "cpu_vendor": cpu_vendor,

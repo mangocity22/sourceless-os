@@ -7,6 +7,11 @@ if grep -qw "rd.live.image" /proc/cmdline 2>/dev/null; then
     exit 0
 fi
 
+if grep -qw "sourceless.safemode=1" /proc/cmdline 2>/dev/null; then
+    echo "Safe Mode active: skipping boot-health counter and rollback checks."
+    exit 0
+fi
+
 STATE_DIR="/var/lib/sourceless-update"
 VERIFY_FILE="${STATE_DIR}/pending_verify.json"
 BLOCKED_FILE="${STATE_DIR}/blocked_digest"
@@ -67,8 +72,15 @@ if [ "${ATTEMPTS:-1}" -le "${MAX_ATTEMPTS:-2}" ]; then
         if check_core_services; then
             rm -f "$VERIFY_FILE"
             if command -v btrfs >/dev/null 2>&1; then
+                ROOT_AVAIL_KB=$(df -Pk / 2>/dev/null | awk 'NR==2 {print $4}')
+                NEWEST_SNAP=$(ls -1dt /.snapshots/pre-update-* 2>/dev/null | head -n 1 || true)
                 for old_snap in /.snapshots/pre-update-*; do
-                    [ -d "$old_snap" ] && btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
+                    [ -d "$old_snap" ] || continue
+                    # Keep the single most recent pre-update snapshot for Safe Mode recovery if >= 12 GiB free
+                    if [ -n "$NEWEST_SNAP" ] && [ "$old_snap" = "$NEWEST_SNAP" ] && [ "${ROOT_AVAIL_KB:-0}" -ge 12582912 ] 2>/dev/null; then
+                        continue
+                    fi
+                    btrfs subvolume delete "$old_snap" >/dev/null 2>&1 || true
                 done
             fi
             rm -rf /var/cache/sourceless-update/oci-blobs /var/cache/sourceless-update/staged-rootfs.tmp 2>/dev/null || true

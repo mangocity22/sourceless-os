@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SourceLess Safe Mode & Recovery Assistant
+Comment=Launch Recovery Assistant automatically when booted in Safe Mode
+Exec=/usr/bin/sourceless-safemode-ui
+Icon=system-help
+Terminal=false
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

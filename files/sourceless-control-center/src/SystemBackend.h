@@ -156,6 +156,7 @@ class SystemBackend : public QObject
     Q_PROPERTY(QString systemIntegrity READ systemIntegrity NOTIFY securityChanged)
     Q_PROPERTY(bool isTampered READ isTampered NOTIFY securityChanged)
     Q_PROPERTY(bool supportSessionActive READ supportSessionActive NOTIFY securityChanged)
+    Q_PROPERTY(bool safeModeActive READ safeModeActive NOTIFY securityChanged)
     Q_PROPERTY(bool overallSecurityOk READ overallSecurityOk NOTIFY securityChanged)
     Q_PROPERTY(int securityScore READ securityScore NOTIFY securityChanged)
     Q_PROPERTY(QString lastScanResult READ lastScanResult NOTIFY securityChanged)
@@ -314,6 +315,7 @@ public:
     QString systemIntegrity() const { return m_systemIntegrity; }
     bool isTampered() const { return m_isTampered; }
     bool supportSessionActive() const { return m_supportSessionActive; }
+    bool safeModeActive() const { return m_safeModeActive; }
     bool overallSecurityOk() const { return m_overallSecurityOk; }
     int securityScore() const { return m_securityScore; }
     QString lastScanResult() const { return m_lastScanResult; }
@@ -462,6 +464,11 @@ public:
     Q_INVOKABLE void setGpuRoutingMode(const QString &mode);
     Q_INVOKABLE void safeEjectEgpu(bool force = false);
     Q_INVOKABLE void enrollNvidiaMok();
+
+    // Safe Mode & Recovery Actions
+    Q_INVOKABLE void rebootIntoSafeMode();
+    Q_INVOKABLE void rebootNormallyFromSafeMode();
+    Q_INVOKABLE void launchSafeModeAssistant();
 
 signals:
     void systemInfoChanged();
@@ -656,6 +663,7 @@ private:
     QString m_systemIntegrity = QStringLiteral("Verified Immutable (OSTree)");
     bool m_isTampered = false;
     bool m_supportSessionActive = false;
+    bool m_safeModeActive = false;
     bool m_overallSecurityOk = true;
     int m_securityScore = 100;
     QString m_lastScanResult = QStringLiteral("Real-time watcher active on ~/Downloads and ~/.config/autostart");

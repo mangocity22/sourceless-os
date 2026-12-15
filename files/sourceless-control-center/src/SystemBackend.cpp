@@ -391,6 +391,13 @@ void SystemBackend::loadStaticSystemInfo()
     kwinrcInit.beginGroup(QStringLiteral("Plugins"));
     m_blurEnabled = kwinrcInit.value(QStringLiteral("blurEnabled"), m_currentTheme != QStringLiteral("SourcelessObsidian")).toBool();
     kwinrcInit.endGroup();
+
+    QFile cmdlineFile(QStringLiteral("/proc/cmdline"));
+    if (cmdlineFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QString cmdlineText = QString::fromUtf8(cmdlineFile.readAll());
+        m_safeModeActive = cmdlineText.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)
+                               .contains(QStringLiteral("sourceless.safemode=1"));
+    }
 }
 
 void SystemBackend::refreshGpuInfoAsync()
@@ -4004,6 +4011,58 @@ void SystemBackend::launchEmergencyTerminal()
 {
     runDetached(QStringLiteral("/usr/bin/sourceless-emergency-terminal"), {});
     notifyStatus(QStringLiteral("Opening Support Authorization prompt..."));
+}
+
+static QPair<bool, QString> invokeSafeModeHelper(const QString &subcmd, const QString &fallbackOk)
+{
+    QProcess proc;
+    proc.start(QStringLiteral("sudo"),
+               {QStringLiteral("-n"), QStringLiteral("/usr/bin/sourceless-safemode-helper"), subcmd});
+    if (!proc.waitForFinished(12000)) {
+        proc.kill();
+        return {false, QStringLiteral("Safe Mode helper timed out.")};
+    }
+    const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+    const QJsonDocument doc = QJsonDocument::fromJson(out.toUtf8());
+    const QJsonObject obj = doc.object();
+    if (proc.exitCode() == 0 && obj.value(QStringLiteral("ok")).toBool()) {
+        return {true, obj.value(QStringLiteral("message")).toString(fallbackOk)};
+    }
+    const QString errMsg = obj.value(QStringLiteral("error")).toString(err.isEmpty() ? out : err);
+    return {false, errMsg.isEmpty() ? QStringLiteral("Safe Mode helper failed.") : errMsg};
+}
+
+void SystemBackend::launchSafeModeAssistant()
+{
+    runDetached(QStringLiteral("/usr/bin/sourceless-safemode-ui"), {QStringLiteral("--force")});
+    notifyStatus(QStringLiteral("Opening Safe Mode & Recovery Assistant..."));
+}
+
+void SystemBackend::rebootIntoSafeMode()
+{
+    notifyStatus(QStringLiteral("Staging one-shot Safe Mode GRUB entry and rebooting..."));
+    runAsyncTask(
+        QStringLiteral("rebootSafeMode"),
+        []() {
+            return invokeSafeModeHelper(QStringLiteral("reboot-safemode"), QStringLiteral("Rebooting into Safe Mode..."));
+        },
+        [this](const QPair<bool, QString> &res) {
+            notifyStatus(res.second);
+        });
+}
+
+void SystemBackend::rebootNormallyFromSafeMode()
+{
+    notifyStatus(QStringLiteral("Clearing Safe Mode boot override and rebooting normally..."));
+    runAsyncTask(
+        QStringLiteral("rebootNormalSafeMode"),
+        []() {
+            return invokeSafeModeHelper(QStringLiteral("reboot-normal"), QStringLiteral("Rebooting normally..."));
+        },
+        [this](const QPair<bool, QString> &res) {
+            notifyStatus(res.second);
+        });
 }
 
 void SystemBackend::launchTerminalSandbox()

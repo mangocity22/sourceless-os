@@ -114,7 +114,7 @@ chown root:users /etc/sourceless 2>/dev/null || true
 chmod 775 /etc/sourceless 2>/dev/null || true
 
 chmod 755 /usr/bin/sourceless-autoupdate 2>/dev/null || true
-chmod 755 /usr/bin/sourceless-os-updater /usr/bin/sourceless-boot-health /usr/bin/sourceless-hw-manager 2>/dev/null || true
+chmod 755 /usr/bin/sourceless-os-updater /usr/bin/sourceless-boot-health /usr/bin/sourceless-hw-manager /usr/bin/sourceless-safemode-helper /usr/bin/sourceless-safemode-ui 2>/dev/null || true
 chmod 644 /etc/modprobe.d/60-sourceless-nvidia-ondemand.conf /etc/modprobe.d/zz-sourceless-nvidia-pm.conf /etc/sysctl.d/95-sourceless-gaming.conf /etc/udev/rules.d/90-sourceless-hw-watch.rules /etc/flatpak/sourceless-gaming.filter 2>/dev/null || true
 chmod 644 /etc/pipewire/pipewire.conf.d/99-sourceless-disable-network-audio.conf /etc/wireplumber/wireplumber.conf.d/51-sourceless-soft-mixer.conf 2>/dev/null || true
 # Disable upstream AirPlay (RAOP) LAN audio auto-discovery
@@ -130,7 +130,7 @@ chmod 755 /var/lib/sourceless-update /var/cache/sourceless-update 2>/dev/null ||
 chmod +x /usr/bin/sourceless-first-login.sh 2>/dev/null || true
 chmod +x /usr/bin/sourceless-fix-home.sh 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-startup-sound /usr/bin/sourceless-welcome /usr/bin/sourceless-apply-theme 2>/dev/null || true
-chmod 644 /etc/xdg/autostart/sourceless-startup-sound.desktop /usr/share/applications/sourceless-welcome.desktop 2>/dev/null || true
+chmod 644 /etc/xdg/autostart/sourceless-startup-sound.desktop /etc/xdg/autostart/sourceless-safemode.desktop /usr/share/applications/sourceless-welcome.desktop 2>/dev/null || true
 chmod 644 /etc/xdg/plasma_workspace.notifyrc /etc/xdg/kcminputrc 2>/dev/null || true
 chmod +x /usr/bin/sourceless-support-dialog.py 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-installer-helper.py /usr/bin/sourceless-oobe.py /usr/bin/sourceless-oobe-apply /usr/bin/sourceless-direct-installer /usr/bin/sourceless-direct-installer-inner 2>/dev/null || true

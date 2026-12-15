@@ -91,7 +91,7 @@ if [ -n "$(echo "$INSTALLED_KVERS" | tr -d ' ')" ]; then
         bls_name="${bls_conf##*/}"
         keep_bls=0
         for ikver in $INSTALLED_KVERS; do
-            if [ "$bls_name" = "sourceless-${ikver}.conf" ]; then
+            if [ "$bls_name" = "sourceless-${ikver}.conf" ] || [ "$bls_name" = "sourceless-${ikver}-safemode.conf" ]; then
                 keep_bls=1
                 break
             fi
@@ -125,6 +125,18 @@ for vml in $(ls -1 /boot/vmlinuz-* 2>/dev/null | grep -v 'rescue' | sort -V || t
         echo "grub_class sourceless"
     } > "/boot/loader/entries/sourceless-${kver}.conf"
     chmod 644 "/boot/loader/entries/sourceless-${kver}.conf" || true
+
+    {
+        echo "title SourceLess OS (${kver}) - Safe Mode & Recovery"
+        echo "version ${kver}"
+        echo "linux ${BOOT_PREFIX}/vmlinuz-${kver}"
+        echo "initrd ${BOOT_PREFIX}/initramfs-${kver}.img"
+        echo "options ${CMDLINE_OPTS} sourceless.safemode=1 modprobe.blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm"
+        echo 'grub_users $grub_users'
+        echo "grub_arg --unrestricted"
+        echo "grub_class sourceless"
+    } > "/boot/loader/entries/sourceless-${kver}-safemode.conf"
+    chmod 644 "/boot/loader/entries/sourceless-${kver}-safemode.conf" || true
 done
 
 if [ -n "$LATEST_KVER" ] && command -v grub2-editenv >/dev/null 2>&1; then

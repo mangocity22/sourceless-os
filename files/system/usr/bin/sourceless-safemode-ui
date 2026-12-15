@@ -1,0 +1,672 @@
+#!/usr/bin/env python3
+"""SourceLess OS Safe Mode & Recovery Assistant (PyQt6 Cyber-Glass UI).
+
+Automatically starts on desktop login when booted with `sourceless.safemode=1`
+(or manually via `--force` / `--preview` for diagnostics). Provides non-blocking
+access to whitelisted recovery actions through `sourceless-safemode-helper`.
+"""
+
+import getpass
+import json
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+HELPER_PATH = "/usr/bin/sourceless-safemode-helper"
+EMERGENCY_TERMINAL_PATH = "/usr/bin/sourceless-emergency-terminal"
+
+
+def is_safe_mode_boot():
+    """Return True if current kernel cmdline includes sourceless.safemode=1."""
+    try:
+        return "sourceless.safemode=1" in Path("/proc/cmdline").read_text(encoding="utf-8").split()
+    except OSError:
+        return False
+
+
+def is_live_or_oobe():
+    """Return True during live installer or temporary sourceless-setup session."""
+    if getpass.getuser() in ("sourceless-setup", "liveuser"):
+        return True
+    try:
+        tokens = Path("/proc/cmdline").read_text(encoding="utf-8").split()
+        return "liveinst" in tokens or "rd.live.image" in tokens
+    except OSError:
+        return False
+
+
+def detect_light_theme():
+    """Detect SourcelessLunaria light theme directly without INI section assumptions."""
+    theme_conf = Path.home() / ".config" / "sourceless" / "theme.conf"
+    try:
+        if theme_conf.is_file():
+            raw = theme_conf.read_text(encoding="utf-8", errors="replace")
+            return "SourcelessLunaria" in raw
+    except OSError:
+        pass
+    return False
+
+
+def build_palette(light):
+    """Return Cyber-Glass dark or light theme token dictionary."""
+    if light:
+        return {
+            "bg": "rgba(246, 248, 253, 245)",
+            "border": "rgba(108, 92, 231, 0.25)",
+            "card": "rgba(255, 255, 255, 0.92)",
+            "card_border": "rgba(15, 23, 42, 0.10)",
+            "text": "#0f172a",
+            "muted": "#64748b",
+            "accent": "#6c5ce7",
+            "accent_hover": "#5b4cd6",
+            "btn_sec": "rgba(15, 23, 42, 0.06)",
+            "btn_sec_hover": "rgba(15, 23, 42, 0.12)",
+            "input_bg": "rgba(241, 245, 249, 0.95)",
+            "pill_bg": "rgba(15, 23, 42, 0.05)",
+            "amber": "#d97706",
+            "amber_bg": "rgba(245, 158, 11, 0.14)",
+            "green": "#059669",
+            "green_bg": "rgba(16, 185, 129, 0.14)",
+            "red": "#dc2626",
+            "red_bg": "rgba(239, 68, 68, 0.12)",
+        }
+    return {
+        "bg": "rgba(11, 13, 24, 244)",
+        "border": "rgba(108, 92, 231, 0.35)",
+        "card": "rgba(20, 24, 42, 0.88)",
+        "card_border": "rgba(255, 255, 255, 0.09)",
+        "text": "#f8fafc",
+        "muted": "#94a3b8",
+        "accent": "#6c5ce7",
+        "accent_hover": "#7c6ef7",
+        "btn_sec": "rgba(255, 255, 255, 0.08)",
+        "btn_sec_hover": "rgba(255, 255, 255, 0.15)",
+        "input_bg": "rgba(15, 19, 34, 0.95)",
+        "pill_bg": "rgba(255, 255, 255, 0.06)",
+        "amber": "#fbbf24",
+        "amber_bg": "rgba(245, 158, 11, 0.18)",
+        "green": "#34d399",
+        "green_bg": "rgba(16, 185, 129, 0.16)",
+        "red": "#f87171",
+        "red_bg": "rgba(239, 68, 68, 0.16)",
+    }
+
+
+class HelperWorker(QThread):
+    """Run privileged Safe Mode helper subcommands asynchronously."""
+
+    finished_json = pyqtSignal(str, dict)
+
+    def __init__(self, subcmd, args=None, timeout=300):
+        super().__init__()
+        self.subcmd = subcmd
+        self.args = list(args or [])
+        self.timeout = timeout
+
+    def run(self):
+        cmd = ["sudo", "-n", HELPER_PATH, self.subcmd] + self.args
+        try:
+            proc = subprocess.run(
+                cmd,
+                text=True,
+                capture_output=True,
+                timeout=self.timeout,
+                check=False,
+            )
+            raw = (proc.stdout or "").strip()
+            if raw:
+                try:
+                    data = json.loads(raw.splitlines()[-1])
+                    if isinstance(data, dict):
+                        self.finished_json.emit(self.subcmd, data)
+                        return
+                except ValueError:
+                    pass
+            err_msg = (proc.stderr or raw or f"Helper exited with status {proc.returncode}").strip()
+            self.finished_json.emit(self.subcmd, {"ok": False, "error": err_msg})
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.finished_json.emit(self.subcmd, {"ok": False, "error": str(exc)})
+
+
+class WifiRepairDialog(QDialog):
+    """Compact modal allowing quick NetworkManager repair or Wi-Fi SSID connection."""
+
+    def __init__(self, palette, parent=None):
+        super().__init__(parent)
+        self.p = palette
+        self.selected_args = None
+        self.setWindowTitle("Repair Wi-Fi & Network")
+        self.setFixedWidth(420)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+
+        frame = QFrame()
+        frame.setObjectName("wifiFrame")
+        frame.setStyleSheet(
+            f"#wifiFrame {{ background: {self.p['bg']}; border: 1px solid {self.p['border']}; border-radius: 14px; }}"
+        )
+        outer.addWidget(frame)
+
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+
+        title = QLabel("Repair Wi-Fi & Network")
+        title.setFont(QFont("Inter", 13, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {self.p['text']};")
+        layout.addWidget(title)
+
+        desc = QLabel(
+            "Unblock Wi-Fi radios and restart NetworkManager, or enter an SSID and password to connect directly."
+        )
+        desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {self.p['muted']}; font-size: 12px;")
+        layout.addWidget(desc)
+
+        ssid_lbl = QLabel("Wi-Fi Network (SSID — optional for quick repair)")
+        ssid_lbl.setStyleSheet(f"color: {self.p['text']}; font-size: 11px; font-weight: 600;")
+        layout.addWidget(ssid_lbl)
+
+        self.ssid_combo = QComboBox()
+        self.ssid_combo.setEditable(True)
+        self.ssid_combo.setStyleSheet(
+            f"QComboBox {{ background: {self.p['input_bg']}; color: {self.p['text']}; "
+            f"border: 1px solid {self.p['card_border']}; border-radius: 8px; padding: 7px 10px; font-size: 12px; }}"
+        )
+        self._populate_ssids()
+        layout.addWidget(self.ssid_combo)
+
+        pw_lbl = QLabel("Passphrase (leave empty for open networks / quick repair)")
+        pw_lbl.setStyleSheet(f"color: {self.p['text']}; font-size: 11px; font-weight: 600;")
+        layout.addWidget(pw_lbl)
+
+        self.pw_edit = QLineEdit()
+        self.pw_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pw_edit.setPlaceholderText("Wi-Fi password...")
+        self.pw_edit.setStyleSheet(
+            f"QLineEdit {{ background: {self.p['input_bg']}; color: {self.p['text']}; "
+            f"border: 1px solid {self.p['card_border']}; border-radius: 8px; padding: 7px 10px; font-size: 12px; }}"
+        )
+        layout.addWidget(self.pw_edit)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.setStyleSheet(
+            f"QPushButton {{ background: {self.p['btn_sec']}; color: {self.p['text']}; border: none; "
+            f"border-radius: 8px; padding: 8px 14px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {self.p['btn_sec_hover']}; }}"
+        )
+        btn_cancel.clicked.connect(self.reject)
+
+        btn_quick = QPushButton("Quick Repair Only")
+        btn_quick.setStyleSheet(
+            f"QPushButton {{ background: {self.p['btn_sec']}; color: {self.p['text']}; border: none; "
+            f"border-radius: 8px; padding: 8px 14px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {self.p['btn_sec_hover']}; }}"
+        )
+        btn_quick.clicked.connect(self._accept_quick)
+
+        btn_connect = QPushButton("Repair & Connect")
+        btn_connect.setStyleSheet(
+            f"QPushButton {{ background: {self.p['accent']}; color: #ffffff; border: none; "
+            f"border-radius: 8px; padding: 8px 14px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {self.p['accent_hover']}; }}"
+        )
+        btn_connect.clicked.connect(self._accept_connect)
+
+        btn_row.addWidget(btn_cancel)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_quick)
+        btn_row.addWidget(btn_connect)
+        layout.addLayout(btn_row)
+
+    def _populate_ssids(self):
+        self.ssid_combo.addItem("")
+        try:
+            proc = subprocess.run(
+                ["nmcli", "-t", "-f", "SSID", "device", "wifi", "list"],
+                text=True,
+                capture_output=True,
+                timeout=4,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                seen = set()
+                for line in proc.stdout.splitlines():
+                    ssid = line.strip()
+                    if ssid and ssid not in seen:
+                        seen.add(ssid)
+                        self.ssid_combo.addItem(ssid)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def _accept_quick(self):
+        self.selected_args = []
+        self.accept()
+
+    def _accept_connect(self):
+        ssid = self.ssid_combo.currentText().strip()
+        pw = self.pw_edit.text()
+        if ssid:
+            self.selected_args = [ssid, pw] if pw else [ssid]
+        else:
+            self.selected_args = []
+        self.accept()
+
+
+class SafeModeWindow(QWidget):
+    """Frameless Cyber-Glass recovery dashboard."""
+
+    def __init__(self, preview_mode=False):
+        super().__init__()
+        self.preview_mode = preview_mode
+        self.safe_mode_active = is_safe_mode_boot()
+        self.p = build_palette(detect_light_theme())
+        self.workers = []
+        self.drag_pos = None
+        self.latest_status = {}
+        self.action_buttons = []
+
+        self.setWindowTitle("SourceLess OS — Safe Mode & Recovery")
+        self.setFixedSize(880, 620)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(16, 16, 16, 16)
+
+        self.container = QFrame()
+        self.container.setObjectName("mainContainer")
+        self.container.setStyleSheet(
+            f"#mainContainer {{ background: {self.p['bg']}; border: 1px solid {self.p['border']}; border-radius: 18px; }}"
+        )
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 6)
+        shadow.setColor(QColor(0, 0, 0, 120))
+        self.container.setGraphicsEffect(shadow)
+        root_layout.addWidget(self.container)
+
+        main_col = QVBoxLayout(self.container)
+        main_col.setContentsMargins(24, 20, 24, 20)
+        main_col.setSpacing(14)
+
+        # Header Row
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(10)
+
+        badge = QLabel("SAFE MODE ACTIVE" if self.safe_mode_active else "RECOVERY ASSISTANT PREVIEW")
+        badge_fg = self.p["amber"] if self.safe_mode_active else self.p["accent"]
+        badge_bg = self.p["amber_bg"] if self.safe_mode_active else self.p["pill_bg"]
+        badge.setStyleSheet(
+            f"background: {badge_bg}; color: {badge_fg}; border: 1px solid {badge_fg}; "
+            f"border-radius: 6px; padding: 3px 9px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px;"
+        )
+        hdr_row.addWidget(badge)
+        hdr_row.addStretch()
+
+        btn_min = QPushButton("—")
+        btn_min.setFixedSize(28, 28)
+        btn_min.setStyleSheet(
+            f"QPushButton {{ background: {self.p['btn_sec']}; color: {self.p['text']}; border: none; border-radius: 7px; font-weight: 700; }}"
+            f"QPushButton:hover {{ background: {self.p['btn_sec_hover']}; }}"
+        )
+        btn_min.clicked.connect(self.showMinimized)
+
+        btn_close = QPushButton("✕")
+        btn_close.setFixedSize(28, 28)
+        btn_close.setStyleSheet(
+            f"QPushButton {{ background: {self.p['btn_sec']}; color: {self.p['text']}; border: none; border-radius: 7px; font-weight: 700; }}"
+            f"QPushButton:hover {{ background: {self.p['red_bg']}; color: {self.p['red']}; }}"
+        )
+        btn_close.clicked.connect(self.close)
+
+        hdr_row.addWidget(btn_min)
+        hdr_row.addWidget(btn_close)
+        main_col.addLayout(hdr_row)
+
+        title = QLabel("SourceLess Safe Mode & Recovery")
+        title.setFont(QFont("Inter", 19, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {self.p['text']};")
+        main_col.addWidget(title)
+
+        subtitle = QLabel(
+            "Diagnostic recovery session with proprietary NVIDIA kernel modules blacklisted, "
+            "default iGPU/software rendering, 100% display scale, and OTA boot-health rollback paused."
+        )
+        subtitle.setWordWrap(True)
+        subtitle.setStyleSheet(f"color: {self.p['muted']}; font-size: 12px;")
+        main_col.addWidget(subtitle)
+
+        # Live Diagnostic Pills
+        pill_row = QHBoxLayout()
+        pill_row.setSpacing(8)
+        self.pill_gpu = self._make_pill("GPU Mode: Checking...")
+        self.pill_net = self._make_pill("Network: Checking...")
+        self.pill_snap = self._make_pill("Recovery Snapshot: Checking...")
+        pill_row.addWidget(self.pill_gpu)
+        pill_row.addWidget(self.pill_net)
+        pill_row.addWidget(self.pill_snap)
+        pill_row.addStretch()
+        main_col.addLayout(pill_row)
+
+        # 6 Recovery Action Cards (2 rows x 3 columns)
+        grid = QGridLayout()
+        grid.setSpacing(12)
+
+        self.btn_display = self._add_action_card(
+            grid, 0, 0,
+            "Reset Display & Scaling",
+            "Reset display scaling to 100% and clear KWin output/compositor layout caches.",
+            "Reset Display",
+            self.on_reset_display,
+        )
+        self.btn_gpu = self._add_action_card(
+            grid, 0, 1,
+            "Reset GPU Routing (iGPU)",
+            "Force Integrated GPU Only mode and clear NVIDIA/eGPU offload environment rules.",
+            "Use iGPU Fallback",
+            self.on_reset_gpu,
+        )
+        self.btn_wifi = self._add_action_card(
+            grid, 0, 2,
+            "Repair Wi-Fi & Network",
+            "Unblock Wi-Fi radios, restart NetworkManager, or connect directly to a network.",
+            "Repair / Connect Wi-Fi",
+            self.on_repair_wifi,
+        )
+        self.btn_rollback, self.snap_desc_label = self._add_action_card(
+            grid, 1, 0,
+            "Rollback Last OS Update",
+            "Checking available /.snapshots/pre-update-* system recovery points...",
+            "Restore Snapshot",
+            self.on_rollback_snapshot,
+            return_desc=True,
+        )
+        self.btn_support = self._add_action_card(
+            grid, 1, 1,
+            "Emergency Support Terminal",
+            "Open cryptographic technician authentication to launch a temporary root shell.",
+            "Authorize Support Shell",
+            self.on_support_terminal,
+        )
+        self.btn_reboot = self._add_action_card(
+            grid, 1, 2,
+            "Exit Safe Mode & Reboot",
+            "Clear any one-shot Safe Mode GRUB override and perform a normal OS boot.",
+            "Reboot Normally",
+            self.on_reboot_normal,
+            primary=True,
+        )
+
+        self.action_buttons = [
+            self.btn_display,
+            self.btn_gpu,
+            self.btn_wifi,
+            self.btn_rollback,
+            self.btn_support,
+            self.btn_reboot,
+        ]
+        main_col.addLayout(grid, 1)
+
+        # Status Banner
+        self.status_banner = QLabel("Ready. Run a recovery action above or refresh system status.")
+        self.status_banner.setWordWrap(True)
+        self.status_banner.setStyleSheet(
+            f"background: {self.p['pill_bg']}; color: {self.p['muted']}; border: 1px solid {self.p['card_border']}; "
+            f"border-radius: 10px; padding: 10px 14px; font-size: 12px;"
+        )
+        main_col.addWidget(self.status_banner)
+
+        # Footer
+        foot_row = QHBoxLayout()
+        btn_refresh = QPushButton("Refresh Diagnostics")
+        btn_refresh.setStyleSheet(
+            f"QPushButton {{ background: {self.p['btn_sec']}; color: {self.p['text']}; border: none; "
+            f"border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {self.p['btn_sec_hover']}; }}"
+        )
+        btn_refresh.clicked.connect(self.refresh_status)
+
+        btn_dismiss = QPushButton("Close Window")
+        btn_dismiss.setStyleSheet(
+            f"QPushButton {{ background: {self.p['btn_sec']}; color: {self.p['text']}; border: none; "
+            f"border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {self.p['btn_sec_hover']}; }}"
+        )
+        btn_dismiss.clicked.connect(self.close)
+
+        foot_row.addWidget(btn_refresh)
+        foot_row.addStretch()
+        foot_row.addWidget(btn_dismiss)
+        main_col.addLayout(foot_row)
+
+        self.refresh_status()
+
+    def _make_pill(self, text):
+        lbl = QLabel(text)
+        lbl.setStyleSheet(
+            f"background: {self.p['pill_bg']}; color: {self.p['text']}; border: 1px solid {self.p['card_border']}; "
+            f"border-radius: 8px; padding: 4px 10px; font-size: 11px; font-weight: 600;"
+        )
+        return lbl
+
+    def _add_action_card(self, grid, row, col, title, desc, btn_text, callback, primary=False, return_desc=False):
+        card = QFrame()
+        card.setStyleSheet(
+            f"QFrame {{ background: {self.p['card']}; border: 1px solid {self.p['card_border']}; border-radius: 13px; }}"
+        )
+        vbox = QVBoxLayout(card)
+        vbox.setContentsMargins(15, 14, 15, 14)
+        vbox.setSpacing(8)
+
+        t_lbl = QLabel(title)
+        t_lbl.setFont(QFont("Inter", 12, QFont.Weight.Bold))
+        t_lbl.setStyleSheet(f"color: {self.p['text']}; border: none;")
+        t_lbl.setWordWrap(True)
+        vbox.addWidget(t_lbl)
+
+        d_lbl = QLabel(desc)
+        d_lbl.setStyleSheet(f"color: {self.p['muted']}; font-size: 11px; border: none;")
+        d_lbl.setWordWrap(True)
+        vbox.addWidget(d_lbl)
+        vbox.addStretch()
+
+        btn = QPushButton(btn_text)
+        bg = self.p["accent"] if primary else self.p["btn_sec"]
+        bg_h = self.p["accent_hover"] if primary else self.p["btn_sec_hover"]
+        fg = "#ffffff" if primary else self.p["text"]
+        btn.setStyleSheet(
+            f"QPushButton {{ background: {bg}; color: {fg}; border: none; border-radius: 8px; "
+            f"padding: 8px 12px; font-size: 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {bg_h}; }}"
+            f"QPushButton:disabled {{ opacity: 0.45; }}"
+        )
+        btn.clicked.connect(callback)
+        vbox.addWidget(btn)
+
+        grid.addWidget(card, row, col)
+        if return_desc:
+            return btn, d_lbl
+        return btn
+
+    def set_banner(self, message, level="info"):
+        if level == "ok":
+            fg, bg = self.p["green"], self.p["green_bg"]
+        elif level == "err":
+            fg, bg = self.p["red"], self.p["red_bg"]
+        else:
+            fg, bg = self.p["muted"], self.p["pill_bg"]
+        self.status_banner.setText(message)
+        self.status_banner.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 1px solid {self.p['card_border']}; "
+            f"border-radius: 10px; padding: 10px 14px; font-size: 12px; font-weight: 600;"
+        )
+
+    def set_busy(self, busy, status_msg=None):
+        for btn in self.action_buttons:
+            btn.setEnabled(not busy)
+        if not busy and not self.latest_status.get("has_snapshot"):
+            self.btn_rollback.setEnabled(False)
+        if status_msg:
+            self.set_banner(status_msg, "info")
+
+    def run_helper(self, subcmd, args=None, busy_msg=None, timeout=300):
+        if busy_msg:
+            self.set_busy(True, busy_msg)
+        worker = HelperWorker(subcmd, args=args, timeout=timeout)
+        worker.finished_json.connect(self._on_helper_finished)
+        self.workers.append(worker)
+        worker.start()
+
+    def _on_helper_finished(self, subcmd, data):
+        ok = bool(data.get("ok"))
+        if subcmd == "status":
+            self.latest_status = data if ok else {}
+            self._apply_status_ui(data)
+            self.set_busy(False)
+            return
+
+        if ok:
+            self.set_banner(data.get("message", f"{subcmd} completed."), "ok")
+        else:
+            self.set_banner(data.get("error", f"{subcmd} failed."), "err")
+
+        self.set_busy(False)
+        if subcmd in ("reset-gpu-routing", "repair-wifi", "rollback-snapshot", "reset-display"):
+            self.run_helper("status", timeout=15)
+
+    def _apply_status_ui(self, data):
+        if not data.get("ok"):
+            self.pill_gpu.setText("Status: Helper unavailable")
+            return
+
+        gpu_mode = data.get("gpu_mode", "auto_dgpu")
+        self.pill_gpu.setText(f"GPU Config: {gpu_mode}")
+
+        net_conn = data.get("network_connectivity", "unknown")
+        self.pill_net.setText(f"Network: {net_conn}")
+
+        snaps = data.get("snapshots", [])
+        if snaps:
+            newest = snaps[0]
+            ts_str = datetime.fromtimestamp(newest.get("mtime", 0)).strftime("%Y-%m-%d %H:%M")
+            self.pill_snap.setText(f"Snapshot: {newest['name']}")
+            self.snap_desc_label.setText(f"Restore /usr & /etc from {newest['name']} ({ts_str}).")
+            self.btn_rollback.setEnabled(True)
+        else:
+            self.pill_snap.setText("Snapshot: None retained")
+            self.snap_desc_label.setText("No pre-update snapshot retained (requires >=12 GiB free space during update).")
+            self.btn_rollback.setEnabled(False)
+
+    def refresh_status(self):
+        self.run_helper("status", busy_msg="Querying Safe Mode recovery diagnostics...", timeout=15)
+
+    def on_reset_display(self):
+        self.run_helper("reset-display", busy_msg="Resetting display scaling and KWin layout caches...", timeout=30)
+
+    def on_reset_gpu(self):
+        self.run_helper("reset-gpu-routing", busy_msg="Forcing Integrated GPU fallback and clearing offload rules...", timeout=45)
+
+    def on_repair_wifi(self):
+        dlg = WifiRepairDialog(self.p, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.run_helper(
+                "repair-wifi",
+                args=dlg.selected_args or [],
+                busy_msg="Repairing Wi-Fi and NetworkManager...",
+                timeout=60,
+            )
+
+    def on_rollback_snapshot(self):
+        snaps = self.latest_status.get("snapshots", [])
+        snap_name = snaps[0]["name"] if snaps else "latest snapshot"
+        reply = QMessageBox.question(
+            self,
+            "Confirm Snapshot Rollback",
+            f"Restore /usr and system /etc files from '{snap_name}'?\n"
+            "Your personal user data (/home) and network profiles remain untouched.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.run_helper(
+                "rollback-snapshot",
+                busy_msg=f"Restoring OS files from {snap_name} (this may take a minute)...",
+                timeout=360,
+            )
+
+    def on_support_terminal(self):
+        if Path(EMERGENCY_TERMINAL_PATH).is_file():
+            try:
+                subprocess.Popen([EMERGENCY_TERMINAL_PATH], start_new_session=True)
+                self.set_banner("Opened Support Authorization prompt.", "ok")
+                return
+            except OSError as exc:
+                self.set_banner(f"Failed launching support terminal: {exc}", "err")
+                return
+        self.set_banner("Support terminal helper not found on this image.", "err")
+
+    def on_reboot_normal(self):
+        reply = QMessageBox.question(
+            self,
+            "Reboot Normally",
+            "Clear one-shot Safe Mode flags and reboot SourceLess OS normally?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.run_helper("reboot-normal", busy_msg="Clearing Safe Mode boot flag and rebooting...", timeout=20)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.drag_pos is not None and event.buttons() == Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self.drag_pos)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.drag_pos = None
+        super().mouseReleaseEvent(event)
+
+
+def main():
+    force = "--force" in sys.argv or "--preview" in sys.argv
+    if not force:
+        if is_live_or_oobe() or not is_safe_mode_boot():
+            sys.exit(0)
+
+    app = QApplication(sys.argv)
+    win = SafeModeWindow(preview_mode=not is_safe_mode_boot())
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

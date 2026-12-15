@@ -10,6 +10,10 @@ sourceless ALL=(root) NOPASSWD: /usr/bin/sourceless-os-updater
 sourceless ALL=(root) NOPASSWD: /usr/bin/sourceless-hw-manager
 %users ALL=(root) NOPASSWD: /usr/bin/sourceless-hw-manager
 
+# Allow Safe Mode & Recovery UI to run whitelisted recovery operations without prompting for root password
+sourceless ALL=(root) NOPASSWD: /usr/bin/sourceless-safemode-helper
+%users ALL=(root) NOPASSWD: /usr/bin/sourceless-safemode-helper
+
 # Allow the temporary First-Boot OOBE staging account to invoke only the account provisioning helper
 Defaults:sourceless-setup !requiretty
 sourceless-setup ALL=(root) NOPASSWD: /usr/bin/sourceless-oobe-apply

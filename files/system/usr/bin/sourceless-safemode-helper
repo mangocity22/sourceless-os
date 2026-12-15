@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""SourceLess OS Privileged Safe Mode & Recovery Helper.
+
+Runs under `sudo -n /usr/bin/sourceless-safemode-helper <subcommand>` with a
+strict whitelist of recovery operations. Never executes arbitrary shell strings
+and never weakens kernel lockdown integrity.
+"""
+
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SNAPSHOT_ROOT = Path("/.snapshots")
+HW_CONFIG_PATH = Path("/etc/sourceless/hw-config.json")
+GPU_ENV_CONF = Path("/etc/environment.d/60-sourceless-gpu.conf")
+GPU_PROFILE_SH = Path("/etc/profile.d/sourceless-gpu.sh")
+PENDING_VERIFY_PATH = Path("/var/lib/sourceless-update/pending_verify.json")
+BLS_DIR = Path("/boot/loader/entries")
+
+FORBIDDEN_USERS = {"root", "liveuser", "sourceless-setup", "nobody"}
+
+ETC_ROLLBACK_EXCLUDES = (
+    "/passwd*",
+    "/shadow*",
+    "/group*",
+    "/gshadow*",
+    "/subuid*",
+    "/subgid*",
+    "/fstab",
+    "/crypttab",
+    "/machine-id",
+    "/hostname",
+    "/localtime",
+    "/locale.conf",
+    "/vconsole.conf",
+    "/NetworkManager/system-connections/**",
+    "/sourceless/certs/**",
+    "/sourceless/enrolled_hwid",
+    "/sourceless/.oobe_completed",
+    "/sourceless/.tamper_detected",
+    "/sourceless/update.conf",
+    "/sddm.conf.d/99-*",
+    "/sudoers.d/99-liveuser",
+    "/ssh/ssh_host_*",
+)
+
+
+def emit(payload, exit_code=0):
+    """Print single-line JSON result and exit cleanly."""
+    print(json.dumps(payload), flush=True)
+    sys.exit(exit_code)
+
+
+def run_cmd(args, timeout=15):
+    """Run an external binary without invoking a shell."""
+    try:
+        proc = subprocess.run(
+            args,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, "", str(exc)
+
+
+def is_safe_mode():
+    """Return True if booted with sourceless.safemode=1."""
+    try:
+        return "sourceless.safemode=1" in Path("/proc/cmdline").read_text(encoding="utf-8").split()
+    except OSError:
+        return False
+
+
+def resolve_caller_user():
+    """Resolve and validate the non-system desktop user invoking via sudo."""
+    sudo_user = os.environ.get("SUDO_USER", "").strip()
+    if not sudo_user or sudo_user in FORBIDDEN_USERS:
+        return None, None
+    try:
+        pw = pwd.getpwnam(sudo_user)
+    except KeyError:
+        return None, None
+    if pw.pw_uid < 1000 or not pw.pw_dir:
+        return None, None
+    home = Path(pw.pw_dir)
+    if not home.is_dir():
+        return None, None
+    return pw, home
+
+
+def list_preupdate_snapshots():
+    """Return valid /.snapshots/pre-update-* entries sorted newest first."""
+    results = []
+    if not SNAPSHOT_ROOT.is_dir():
+        return results
+    candidates = sorted(
+        (p for p in SNAPSHOT_ROOT.glob("pre-update-*") if p.is_dir() and (p / "usr").is_dir() and (p / "etc").is_dir()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for snap in candidates:
+        st = snap.stat()
+        results.append({
+            "name": snap.name,
+            "path": str(snap),
+            "mtime": int(st.st_mtime),
+        })
+    return results
+
+
+def find_safemode_bls_stem():
+    """Locate the BLS entry stem for Safe Mode matching the running or latest kernel."""
+    kver = os.uname().release
+    preferred = BLS_DIR / f"sourceless-{kver}-safemode.conf"
+    if preferred.is_file():
+        return preferred.stem
+    matches = sorted(BLS_DIR.glob("sourceless-*-safemode.conf"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if matches:
+        return matches[0].stem
+    return ""
+
+
+def cmd_status():
+    """Return current Safe Mode state, available snapshots, GPU mode, and Wi-Fi state."""
+    snapshots = list_preupdate_snapshots()
+    gpu_mode = "auto_dgpu"
+    if HW_CONFIG_PATH.is_file():
+        try:
+            cfg = json.loads(HW_CONFIG_PATH.read_text(encoding="utf-8"))
+            gpu_mode = cfg.get("gpu_mode", "auto_dgpu")
+        except (OSError, ValueError):
+            pass
+
+    _, conn_out, _ = run_cmd(["nmcli", "-t", "networking", "connectivity", "check"], timeout=5)
+    rc_wifi, dev_out, _ = run_cmd(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"], timeout=5)
+    wifi_devices = []
+    if rc_wifi == 0 and dev_out:
+        for line in dev_out.splitlines():
+            parts = line.split(":", 3)
+            if len(parts) >= 3 and parts[1] == "wifi":
+                wifi_devices.append({
+                    "device": parts[0],
+                    "state": parts[2],
+                    "connection": parts[3] if len(parts) > 3 else "",
+                })
+
+    emit({
+        "ok": True,
+        "safe_mode": is_safe_mode(),
+        "safemode_bls_ready": bool(find_safemode_bls_stem()),
+        "snapshots": snapshots,
+        "has_snapshot": bool(snapshots),
+        "gpu_mode": gpu_mode,
+        "network_connectivity": conn_out or "unknown",
+        "wifi_devices": wifi_devices,
+    })
+
+
+def cmd_reboot_safemode():
+    """Queue GRUB one-shot Safe Mode entry via grubenv and reboot cleanly."""
+    stem = find_safemode_bls_stem()
+    if not stem:
+        emit({"ok": False, "error": "Safe Mode GRUB boot entry was not found in /boot/loader/entries."}, exit_code=1)
+
+    rc, _, err = run_cmd(["grub2-editenv", "-", "set", f"next_entry={stem}"], timeout=8)
+    if rc != 0:
+        emit({"ok": False, "error": f"Failed to set GRUB next_entry: {err or 'grub2-editenv failed'}"}, exit_code=1)
+
+    rc_rb, _, err_rb = run_cmd(["systemctl", "reboot"], timeout=10)
+    if rc_rb != 0:
+        emit({"ok": False, "error": f"GRUB next_entry staged ({stem}), but reboot failed: {err_rb}"}, exit_code=1)
+
+    emit({"ok": True, "next_entry": stem, "message": "Rebooting into Safe Mode & Recovery..."})
+
+
+def cmd_reboot_normal():
+    """Clear GRUB next_entry override and perform a normal system reboot."""
+    run_cmd(["grub2-editenv", "-", "unset", "next_entry"], timeout=8)
+    rc_rb, _, err_rb = run_cmd(["systemctl", "reboot"], timeout=10)
+    if rc_rb != 0:
+        emit({"ok": False, "error": f"Failed to reboot system: {err_rb}"}, exit_code=1)
+    emit({"ok": True, "message": "Rebooting normally..."})
+
+
+def cmd_reset_display():
+    """Reset the invoking user's display scaling and KWin output/compositor layout caches."""
+    pw, home = resolve_caller_user()
+    if not pw or not home:
+        emit({"ok": False, "error": "Refusing display reset: unable to validate invoking desktop user."}, exit_code=1)
+
+    removed = []
+    targets = [
+        home / ".config" / "sourceless" / "display.conf",
+        home / ".config" / "kwinoutputconfig.json",
+    ]
+    kscreen_dir = home / ".local" / "share" / "kscreen"
+    if kscreen_dir.is_dir():
+        for entry in kscreen_dir.iterdir():
+            targets.append(entry)
+
+    cache_dir = home / ".cache"
+    if cache_dir.is_dir():
+        for pattern in ("kwin*", "qt_compose_cache*", "mesa_shader_cache*"):
+            for entry in cache_dir.glob(pattern):
+                targets.append(entry)
+
+    for target in targets:
+        try:
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+                removed.append(target.name)
+            elif target.is_dir():
+                shutil.rmtree(target)
+                removed.append(target.name)
+        except OSError as exc:
+            emit({"ok": False, "error": f"Failed to remove {target}: {exc}"}, exit_code=1)
+
+    emit({
+        "ok": True,
+        "user": pw.pw_name,
+        "removed_count": len(removed),
+        "message": "Display scaling and KWin layout configuration reset to 100% defaults.",
+    })
+
+
+def cmd_reset_gpu_routing():
+    """Force integrated GPU routing (iGPU fallback), clear NVIDIA offload env, and stop NVIDIA daemons."""
+    HW_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    cfg = {"gpu_mode": "igpu_only", "power_profile": "balanced"}
+    if HW_CONFIG_PATH.is_file():
+        try:
+            existing = json.loads(HW_CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                cfg.update(existing)
+        except (OSError, ValueError):
+            pass
+    cfg["gpu_mode"] = "igpu_only"
+
+    tmp_cfg = HW_CONFIG_PATH.with_suffix(".json.tmp")
+    tmp_cfg.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp_cfg, 0o644)
+    os.replace(tmp_cfg, HW_CONFIG_PATH)
+
+    for env_file in (GPU_ENV_CONF, GPU_PROFILE_SH):
+        try:
+            if env_file.is_file():
+                env_file.unlink()
+        except OSError:
+            pass
+
+    for svc in ("nvidia-persistenced.service", "nvidia-powerd.service"):
+        run_cmd(["systemctl", "stop", svc], timeout=8)
+        run_cmd(["systemctl", "disable", svc], timeout=8)
+
+    if Path("/usr/bin/sourceless-hw-manager").is_file():
+        run_cmd(["/usr/bin/sourceless-hw-manager", "--apply"], timeout=20)
+
+    emit({
+        "ok": True,
+        "gpu_mode": "igpu_only",
+        "message": "GPU routing forced to Integrated GPU Only and proprietary offload variables cleared.",
+    })
+
+
+def cmd_repair_wifi(args):
+    """Unblock Wi-Fi radios, restart NetworkManager, and optionally connect to an SSID."""
+    run_cmd(["rfkill", "unblock", "wifi"], timeout=5)
+    run_cmd(["nmcli", "radio", "wifi", "on"], timeout=5)
+    run_cmd(["systemctl", "restart", "NetworkManager"], timeout=20)
+    time.sleep(2)
+    run_cmd(["nmcli", "device", "wifi", "rescan"], timeout=10)
+
+    ssid = args[0] if len(args) >= 1 else ""
+    password = args[1] if len(args) >= 2 else ""
+
+    if ssid:
+        if ssid.startswith("-") or len(ssid) > 128:
+            emit({"ok": False, "error": "Invalid SSID parameter."}, exit_code=1)
+        connect_cmd = ["nmcli", "device", "wifi", "connect", ssid]
+        if password:
+            connect_cmd.extend(["password", password])
+        rc, out, err = run_cmd(connect_cmd, timeout=30)
+        if rc != 0:
+            emit({"ok": False, "error": err or out or f"Failed to connect to '{ssid}'."}, exit_code=1)
+        emit({"ok": True, "ssid": ssid, "message": f"NetworkManager repaired and connected to '{ssid}'."})
+
+    emit({"ok": True, "message": "Wi-Fi radio unblocked and NetworkManager service restarted."})
+
+
+def cmd_rollback_snapshot():
+    """Restore /usr and /etc from the newest verified /.snapshots/pre-update-* snapshot."""
+    snapshots = list_preupdate_snapshots()
+    if not snapshots:
+        emit({"ok": False, "error": "No pre-update recovery snapshots found in /.snapshots."}, exit_code=1)
+
+    snap_path = Path(snapshots[0]["path"])
+    usr_src = f"{snap_path}/usr/"
+    etc_src = f"{snap_path}/etc/"
+
+    rc_usr, _, err_usr = run_cmd(
+        ["rsync", "-aHAX", "--numeric-ids", "--delete", usr_src, "/usr/"],
+        timeout=300,
+    )
+    if rc_usr != 0:
+        emit({"ok": False, "error": f"Failed restoring /usr from {snap_path.name}: {err_usr}"}, exit_code=1)
+
+    etc_cmd = ["rsync", "-aHAX", "--numeric-ids", "--delete"]
+    for pattern in ETC_ROLLBACK_EXCLUDES:
+        etc_cmd.append(f"--exclude={pattern}")
+    etc_cmd.extend([etc_src, "/etc/"])
+
+    rc_etc, _, err_etc = run_cmd(etc_cmd, timeout=180)
+    if rc_etc != 0:
+        emit({"ok": False, "error": f"Restored /usr, but /etc rollback failed: {err_etc}"}, exit_code=1)
+
+    try:
+        PENDING_VERIFY_PATH.unlink(missing_ok=True)
+    except OSError:
+        pass
+    run_cmd(["grub2-editenv", "-", "unset", "next_entry"], timeout=8)
+
+    emit({
+        "ok": True,
+        "snapshot": snap_path.name,
+        "reboot_recommended": True,
+        "message": f"System restored from snapshot '{snap_path.name}'. Reboot to boot the restored OS.",
+    })
+
+
+def main():
+    if os.geteuid() != 0:
+        emit({"ok": False, "error": "sourceless-safemode-helper must run as root via sudo."}, exit_code=1)
+
+    if len(sys.argv) < 2:
+        emit({"ok": False, "error": "Missing subcommand."}, exit_code=2)
+
+    subcmd = sys.argv[1].strip()
+    extra_args = sys.argv[2:]
+
+    if subcmd == "status":
+        cmd_status()
+    elif subcmd == "reboot-safemode":
+        cmd_reboot_safemode()
+    elif subcmd == "reboot-normal":
+        cmd_reboot_normal()
+    elif subcmd == "reset-display":
+        cmd_reset_display()
+    elif subcmd == "reset-gpu-routing":
+        cmd_reset_gpu_routing()
+    elif subcmd == "repair-wifi":
+        cmd_repair_wifi(extra_args)
+    elif subcmd == "rollback-snapshot":
+        cmd_rollback_snapshot()
+    else:
+        emit({"ok": False, "error": f"Unknown subcommand: {subcmd}"}, exit_code=2)
+
+
+if __name__ == "__main__":
+    main()

@@ -205,6 +205,8 @@ ApplicationWindow {
           keywords: "terminal sandbox cli ubuntu bash apt container podman reset workspace folder developer isolated" },
         { title: "Emergency Technician Support Terminal", subtitle: "Privacy & security • Support", pageIdx: 7, sectionKey: "support", iconName: "terminal",
           keywords: "support session technician emergency terminal shell console unlock key konsole suport tehnic" },
+        { title: "Safe Mode & System Recovery", subtitle: "Privacy & security • Recovery", pageIdx: 7, sectionKey: "safemode", iconName: "shield",
+          keywords: "safe mode recovery diagnostic troubleshooting rollback snapshot gpu fallback wifi repair reset display" },
 
         // Accessibility (Page 8)
         { title: "Screen Magnifier & Zoom", subtitle: "Accessibility • Vision", pageIdx: 8, sectionKey: "acc-vision", iconName: "accessibility",
@@ -4082,6 +4084,81 @@ ApplicationWindow {
                                 ActionButton {
                                     labelText: "Authorize Support Shell"
                                     onTriggered: backend.launchEmergencyTerminal()
+                                }
+                            }
+                        }
+
+                        SettingCard {
+                            id: cardSafeMode
+                            sectionKey: "safemode"
+                            property bool confirmSafeModeReboot: false
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 14
+                                    CyberIcon { iconName: "shield"; width: 26; height: 26 }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Label {
+                                            text: backend.safeModeActive ? "Safe Mode & Recovery (Active Session)" : "Safe Mode & System Recovery"
+                                            color: backend.safeModeActive ? "#fbbf24" : root.textMain
+                                            font.pixelSize: 14
+                                            font.bold: true
+                                        }
+                                        Label {
+                                            text: backend.safeModeActive
+                                                  ? "Booted with NVIDIA drivers blacklisted and automatic rollback paused. Use recovery tools or reboot normally."
+                                                  : "Boot once with proprietary NVIDIA modules blacklisted, default 100% iGPU display fallback, and interactive repair tools."
+                                            color: root.textMuted
+                                            font.pixelSize: 12
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                    ActionButton {
+                                        labelText: "Open Recovery Tools"
+                                        onTriggered: backend.launchSafeModeAssistant()
+                                    }
+                                    ActionButton {
+                                        visible: !cardSafeMode.confirmSafeModeReboot
+                                        labelText: backend.safeModeActive ? "Reboot Normally" : "Restart in Safe Mode"
+                                        onTriggered: {
+                                            if (backend.safeModeActive) {
+                                                backend.rebootNormallyFromSafeMode()
+                                            } else {
+                                                cardSafeMode.confirmSafeModeReboot = true
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    visible: cardSafeMode.confirmSafeModeReboot
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Label {
+                                        text: "Stage one-shot Safe Mode GRUB entry and reboot immediately?"
+                                        color: "#fbbf24"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    ActionButton {
+                                        labelText: "Cancel"
+                                        onTriggered: cardSafeMode.confirmSafeModeReboot = false
+                                    }
+                                    ActionButton {
+                                        labelText: "Confirm Safe Mode Reboot"
+                                        onTriggered: {
+                                            cardSafeMode.confirmSafeModeReboot = false
+                                            backend.rebootIntoSafeMode()
+                                        }
+                                    }
                                 }
                             }
                         }

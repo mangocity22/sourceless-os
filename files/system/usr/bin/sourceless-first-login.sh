@@ -14,9 +14,14 @@ DESIGN_V5_MARKER="$STATE_DIR/design-v5.done"
 
 mkdir -p "$STATE_DIR"
 
-# Re-apply persisted display scale on every login so KWin/eGPU connector changes never reset DPI scaling
+IS_SAFE_MODE=0
+if grep -qw "sourceless.safemode=1" /proc/cmdline 2>/dev/null; then
+    IS_SAFE_MODE=1
+fi
+
+# Re-apply persisted display scale on every login unless Safe Mode is active (keep 100% fallback scale)
 DISPLAY_CONF="$HOME/.config/sourceless/display.conf"
-if [[ -f "$DISPLAY_CONF" ]] && command -v kscreen-doctor >/dev/null 2>&1; then
+if [[ "$IS_SAFE_MODE" -eq 0 && -f "$DISPLAY_CONF" ]] && command -v kscreen-doctor >/dev/null 2>&1; then
     SAVED_SCALE="$(grep -m1 '^scale=' "$DISPLAY_CONF" 2>/dev/null | cut -d= -f2 | tr -dc '0-9')"
     if [[ -n "$SAVED_SCALE" ]] && (( SAVED_SCALE >= 100 && SAVED_SCALE <= 200 )); then
         (
@@ -41,6 +46,16 @@ except Exception:
             done
         ) &
     fi
+fi
+
+if [[ "$IS_SAFE_MODE" -eq 1 ]] && command -v kwriteconfig6 >/dev/null 2>&1; then
+    (
+        kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled false >/dev/null 2>&1 || true
+        QDBUS_SM="$(command -v qdbus-qt6 || command -v qdbus6 || true)"
+        if [[ -n "$QDBUS_SM" ]]; then
+            "$QDBUS_SM" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+        fi
+    ) &
 fi
 
 if [[ -f "$MARKER" && -f "$DESIGN_V3_MARKER" && -f "$DESIGN_V4_MARKER" && -f "$DESIGN_V5_MARKER" ]]; then
