@@ -1183,6 +1183,108 @@ def cmd_enroll_mok():
     }
 
 
+def normalize_alsa_hardware_mixers(include_hw_mixer_cards=True):
+    """Set ALSA playback mixers to 0 dB unity gain and mute AC97 analog loopback inputs."""
+    if not shutil.which("amixer"):
+        return {"ok": True, "cards": 0, "adjusted": 0, "message": "amixer not installed"}
+
+    sound_dir = Path("/sys/class/sound")
+    if not sound_dir.is_dir():
+        return {"ok": True, "cards": 0, "adjusted": 0, "message": "No ALSA sound cards found"}
+
+    always_unmute = {"master", "pcm", "front", "dac", "dac1", "digital", "master front", "headphone+lo"}
+    jack_sensitive = {"speaker", "headphone", "line out", "bass speaker"}
+    ac97_loopback = {"mic", "line", "cd", "aux", "phone", "video", "pc speaker", "beep"}
+
+    def card_index_key(path):
+        suffix = path.name[4:]
+        return int(suffix) if suffix.isdigit() else 9999
+
+    cards = sorted(
+        (p for p in sound_dir.glob("card[0-9]*") if p.name[4:].isdigit()),
+        key=card_index_key,
+    )
+
+    normalized_cards = 0
+    adjusted_controls = 0
+
+    for card_dir in cards:
+        idx = card_dir.name[4:]
+        driver = ""
+        try:
+            drv_path = card_dir / "device" / "driver"
+            if drv_path.exists():
+                driver = drv_path.resolve().name
+        except OSError:
+            driver = ""
+
+        card_id = ""
+        try:
+            id_path = card_dir / "id"
+            if id_path.is_file():
+                card_id = id_path.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            card_id = ""
+
+        is_ens1371 = (
+            driver == "snd_ens1371"
+            or "ens1371" in driver.lower()
+            or "audiopci" in card_id.lower()
+        )
+        if not include_hw_mixer_cards and is_ens1371:
+            continue
+
+        rc_sc, sc_out, _ = run_cmd(["amixer", "-c", idx, "scontrols"], timeout=4)
+        if rc_sc != 0 or not sc_out:
+            continue
+
+        controls = re.findall(r"Simple mixer control '([^']+)',(\d+)", sc_out)
+        if not controls:
+            continue
+
+        lower_names = {name.lower() for name, _ in controls}
+        has_dual_jack = ("speaker" in lower_names and "headphone" in lower_names)
+        card_touched = False
+
+        for ctrl_name, ctrl_idx in controls:
+            ctrl_spec = f"{ctrl_name},{ctrl_idx}"
+            lname = ctrl_name.lower()
+
+            if lname in always_unmute or (lname in jack_sensitive and not has_dual_jack):
+                for arg_seq in (
+                    ["0dB", "playback", "unmute"],
+                    ["0dB"],
+                    ["100%", "playback", "unmute"],
+                    ["100%"],
+                ):
+                    rc_set, _, _ = run_cmd(["amixer", "-c", idx, "-q", "sset", ctrl_spec, *arg_seq], timeout=3)
+                    if rc_set == 0:
+                        adjusted_controls += 1
+                        card_touched = True
+                        break
+            elif lname in jack_sensitive and has_dual_jack:
+                for arg_seq in (["0dB"], ["100%"]):
+                    rc_set, _, _ = run_cmd(["amixer", "-c", idx, "-q", "sset", ctrl_spec, *arg_seq], timeout=3)
+                    if rc_set == 0:
+                        adjusted_controls += 1
+                        card_touched = True
+                        break
+
+            if is_ens1371 and lname in ac97_loopback:
+                rc_mute, _, _ = run_cmd(["amixer", "-c", idx, "-q", "sset", ctrl_spec, "playback", "mute"], timeout=3)
+                if rc_mute == 0:
+                    adjusted_controls += 1
+                    card_touched = True
+
+        if card_touched:
+            normalized_cards += 1
+
+    if normalized_cards > 0 and shutil.which("alsactl"):
+        run_cmd(["alsactl", "store"], timeout=5)
+
+    return {"ok": True, "cards": normalized_cards, "adjusted": adjusted_controls}
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "status-json"
@@ -1190,6 +1292,7 @@ def main():
     if cmd == "boot":
         ensure_flatpak_gaming_remote()
         ensure_steam_flatpak_overrides()
+        normalize_alsa_hardware_mixers(include_hw_mixer_cards=True)
         profile = build_and_apply_profile(is_boot=True, notify_on_change=False)
         print(f"[SourceLess HW] Boot probe complete: {profile['headline']} ({profile['active_gpu_driver']})")
         return 0
@@ -1197,6 +1300,7 @@ def main():
     if cmd == "probe":
         ensure_flatpak_gaming_remote()
         ensure_steam_flatpak_overrides()
+        normalize_alsa_hardware_mixers(include_hw_mixer_cards=False)
         profile = build_and_apply_profile(is_boot=False, notify_on_change=True)
         print(json.dumps(profile, indent=2))
         return 0
@@ -1250,6 +1354,11 @@ def main():
         res = cmd_enroll_mok()
         print(json.dumps(res))
         return 0 if res.get("ok") else 1
+
+    if cmd == "normalize-audio":
+        res = normalize_alsa_hardware_mixers(include_hw_mixer_cards=True)
+        print(json.dumps(res))
+        return 0
 
     print(json.dumps({"ok": False, "message": f"Unsupported subcommand: {cmd}"}))
     return 2

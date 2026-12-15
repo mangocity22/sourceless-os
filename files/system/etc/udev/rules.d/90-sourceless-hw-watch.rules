@@ -13,3 +13,6 @@ ACTION=="add|remove", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", TAG+="systemd", EN
 
 # Trigger hardware probe on USB network / Wi-Fi adapter hotplug
 ACTION=="add|remove", SUBSYSTEM=="net", ENV{ID_BUS}=="usb", TAG+="systemd", ENV{SYSTEMD_WANTS}="sourceless-hw-probe.service"
+
+# Normalize ALSA hardware mixer to unity gain (0 dB) when external/USB audio cards are attached
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC[0-9]*", ENV{ID_BUS}=="usb", TAG+="systemd", ENV{SYSTEMD_WANTS}="sourceless-hw-probe.service"

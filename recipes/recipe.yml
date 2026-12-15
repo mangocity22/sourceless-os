@@ -101,6 +101,7 @@ modules:
         - realtek-firmware
         - alsa-sof-firmware
         - alsa-ucm
+        - alsa-utils
         - open-vm-tools
         - open-vm-tools-desktop
         - qemu-guest-agent
