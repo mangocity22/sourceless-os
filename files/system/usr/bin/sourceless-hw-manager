@@ -386,31 +386,36 @@ def load_hw_config():
     return cfg
 
 
-def ensure_power_daemon_running():
-    """Ensure tuned-ppd (Fedora 41+) or power-profiles-daemon is active."""
+def ensure_power_daemon_running(is_boot=False):
+    """Ensure tuned-ppd (Fedora 41+) or power-profiles-daemon is active without deadlocking boot."""
     for svc in ("tuned.service", "tuned-ppd.service", "power-profiles-daemon.service"):
-        rc_load, state, _ = run_cmd(["systemctl", "show", "-p", "LoadState", "--value", svc], timeout=3)
+        rc_load, state, _ = run_cmd(["systemctl", "show", "-p", "LoadState", "--value", svc], timeout=2)
         if rc_load == 0 and state.strip() == "loaded":
-            rc_act, _, _ = run_cmd(["systemctl", "is-active", "--quiet", svc], timeout=3)
+            rc_act, _, _ = run_cmd(["systemctl", "is-active", "--quiet", svc], timeout=2)
             if rc_act != 0:
-                run_cmd(["systemctl", "start", svc], timeout=6)
+                cmd = ["systemctl", "start", "--no-block", svc]
+                run_cmd(cmd, timeout=3)
+                if not is_boot:
+                    time.sleep(0.3)
 
 
-def apply_power_profile(profile):
+def apply_power_profile(profile, is_boot=False):
     """Apply a global system power profile across tuned-ppd/powerprofilesctl and kernel CPU controls."""
     if profile not in ("power-saver", "balanced", "performance"):
         return {"ok": False, "message": f"Unsupported power profile: {profile}"}
 
-    ensure_power_daemon_running()
-
     ppd_ok = False
     ppd_err = ""
-    if shutil.which("powerprofilesctl"):
-        rc, _, err = run_cmd(["powerprofilesctl", "set", profile], timeout=5)
-        if rc == 0:
-            ppd_ok = True
-        else:
-            ppd_err = err or f"exit {rc}"
+    if not is_boot:
+        ensure_power_daemon_running(is_boot=False)
+        if shutil.which("powerprofilesctl"):
+            rc, _, err = run_cmd(["powerprofilesctl", "set", profile], timeout=4)
+            if rc == 0:
+                ppd_ok = True
+            else:
+                ppd_err = err or f"exit {rc}"
+    else:
+        ensure_power_daemon_running(is_boot=True)
 
     # Apply direct kernel CPU/platform power settings so power mode works globally even without ACPI platform_profile
     acpi_map = {"power-saver": "low-power", "balanced": "balanced", "performance": "performance"}
@@ -596,9 +601,9 @@ def load_nvidia_modules(nv_bdfs=None):
 def manage_nvidia_services(active):
     for svc in ("nvidia-persistenced.service", "nvidia-powerd.service"):
         if active:
-            run_cmd(["systemctl", "start", svc], timeout=6)
+            run_cmd(["systemctl", "start", "--no-block", svc], timeout=4)
         else:
-            run_cmd(["systemctl", "stop", svc], timeout=6)
+            run_cmd(["systemctl", "stop", "--no-block", svc], timeout=4)
 
 
 def detect_virtualization():
@@ -620,16 +625,16 @@ def detect_cpu_vendor():
 
 
 def manage_platform_services(cpu_vendor, virt):
-    """Enable only services matching the live physical or virtual hardware."""
+    """Enable only services matching the live physical or virtual hardware (non-blocking)."""
     if virt == "none":
         if cpu_vendor == "intel":
-            run_cmd(["systemctl", "start", "thermald.service"], timeout=5)
-        run_cmd(["systemctl", "stop", "vmtoolsd.service"], timeout=4)
-        run_cmd(["systemctl", "stop", "qemu-guest-agent.service"], timeout=4)
+            run_cmd(["systemctl", "start", "--no-block", "thermald.service"], timeout=4)
+        run_cmd(["systemctl", "stop", "--no-block", "vmtoolsd.service"], timeout=3)
+        run_cmd(["systemctl", "stop", "--no-block", "qemu-guest-agent.service"], timeout=3)
     elif virt == "vmware":
-        run_cmd(["systemctl", "start", "vmtoolsd.service"], timeout=5)
+        run_cmd(["systemctl", "start", "--no-block", "vmtoolsd.service"], timeout=4)
     elif virt in ("kvm", "qemu"):
-        run_cmd(["systemctl", "start", "qemu-guest-agent.service"], timeout=5)
+        run_cmd(["systemctl", "start", "--no-block", "qemu-guest-agent.service"], timeout=4)
 
 
 def write_gpu_env_files(env_dict):
@@ -823,7 +828,7 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
     gpu_mode = cfg.get("gpu_mode", "auto_dgpu")
     power_profile = cfg.get("power_profile", "balanced")
     if is_boot:
-        apply_power_profile(power_profile)
+        apply_power_profile(power_profile, is_boot=True)
     prev_profile = {}
     try:
         if PROFILE_PATH.is_file():
