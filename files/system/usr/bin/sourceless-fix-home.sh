@@ -374,8 +374,10 @@ fi
 # Clean up any leftover OOBE staging files after completion
 rm -f /etc/sddm.conf.d/99-oobe-autologin.conf 2>/dev/null || true
 if id sourceless-setup >/dev/null 2>&1; then
-    userdel -r sourceless-setup 2>/dev/null || true
+    loginctl terminate-user sourceless-setup 2>/dev/null || true
+    userdel -f -r sourceless-setup 2>/dev/null || true
 fi
+rm -rf /var/home/sourceless-setup 2>/dev/null || true
 
 # 3. Repair user skeleton, Plasma panel layout, lock screen config, permissions, and SELinux labels across all real users
 if ! grep -q '^users:' /etc/group 2>/dev/null; then

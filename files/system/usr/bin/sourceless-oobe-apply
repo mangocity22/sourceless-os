@@ -237,8 +237,8 @@ rm -f /etc/sddm.conf.d/99-oobe-autologin.conf 2>/dev/null || true
 rm -f /var/home/sourceless-setup/.config/autostart/sourceless-oobe.desktop 2>/dev/null || true
 restorecon -RF /etc/sourceless /etc/sddm.conf.d /etc/passwd /etc/shadow /etc/group 2>/dev/null || true
 
-# Hand off cleanly outside the active user session cgroup: restart SDDM and remove staging user
-FINISH_CMD="sleep 1.2 && systemctl restart sddm.service && sleep 2 && userdel -r sourceless-setup 2>/dev/null || true"
+# Hand off cleanly outside the active user session cgroup: terminate & remove staging user, then restart SDDM
+FINISH_CMD="sleep 1.2 && systemctl stop sddm.service 2>/dev/null || true; loginctl terminate-user sourceless-setup 2>/dev/null || true; sleep 0.8; userdel -f -r sourceless-setup 2>/dev/null || true; rm -rf /var/home/sourceless-setup 2>/dev/null || true; systemctl start sddm.service"
 if command -v systemd-run >/dev/null 2>&1; then
     systemd-run --no-block --unit=sourceless-oobe-finish /usr/bin/bash -c "$FINISH_CMD" >/dev/null 2>&1 || \
         nohup /usr/bin/bash -c "$FINISH_CMD" >/dev/null 2>&1 &
