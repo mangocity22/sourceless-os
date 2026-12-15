@@ -400,15 +400,45 @@ def ensure_power_daemon_running(is_boot=False):
 
 
 def apply_power_profile(profile, is_boot=False):
-    """Apply a global system power profile across tuned-ppd/powerprofilesctl and kernel CPU controls."""
+    """Apply a global system power profile across tuned-ppd D-Bus, tuned-adm, and kernel CPU controls."""
     if profile not in ("power-saver", "balanced", "performance"):
         return {"ok": False, "message": f"Unsupported power profile: {profile}"}
+
+    tuned_map = {
+        "power-saver": "powersave",
+        "balanced": "balanced",
+        "performance": "throughput-performance",
+    }
 
     ppd_ok = False
     ppd_err = ""
     if not is_boot:
         ensure_power_daemon_running(is_boot=False)
-        if shutil.which("powerprofilesctl"):
+        # 1. Standard D-Bus API exposed by Fedora 41-45 tuned-ppd and power-profiles-daemon (syncs KDE PowerDevil)
+        if shutil.which("busctl"):
+            for dest, obj_path, iface in (
+                ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"),
+                ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"),
+            ):
+                rc, _, err = run_cmd(
+                    ["busctl", "set-property", dest, obj_path, iface, "ActiveProfile", "s", profile],
+                    timeout=4,
+                )
+                if rc == 0:
+                    ppd_ok = True
+                    break
+                ppd_err = err or f"exit {rc}"
+
+        # 2. Direct tuned-adm fallback (works on physical hardware and VMs alike)
+        if not ppd_ok and shutil.which("tuned-adm"):
+            rc, _, err = run_cmd(["tuned-adm", "profile", tuned_map[profile]], timeout=6)
+            if rc == 0:
+                ppd_ok = True
+            else:
+                ppd_err = err or f"exit {rc}"
+
+        # 3. Legacy powerprofilesctl fallback if installed
+        if not ppd_ok and shutil.which("powerprofilesctl"):
             rc, _, err = run_cmd(["powerprofilesctl", "set", profile], timeout=4)
             if rc == 0:
                 ppd_ok = True

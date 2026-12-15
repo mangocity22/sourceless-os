@@ -89,6 +89,8 @@ modules:
         - switcheroo-control
         - bolt
         - thermald
+        - tuned
+        - tuned-ppd
         - lm_sensors
         - pciutils
         - usbutils
@@ -153,6 +155,8 @@ modules:
         - sourceless-hw-boot.service
         - switcheroo-control.service
         - bolt.service
+        - tuned.service
+        - tuned-ppd.service
         - dev-shm.mount
         - cups.service
         - sddm.service

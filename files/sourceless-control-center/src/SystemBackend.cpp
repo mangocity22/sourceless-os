@@ -2262,11 +2262,25 @@ void SystemBackend::refreshPower()
                 init.batteryState = QStringLiteral("Connected to AC Power");
             }
 
-            const QString ppOut = runCommandCancellable(QStringLiteral("powerprofilesctl"), {QStringLiteral("get")}, 1500).trimmed();
-            if (ppOut == QStringLiteral("power-saver") ||
-                ppOut == QStringLiteral("balanced") ||
-                ppOut == QStringLiteral("performance")) {
-                init.powerProfile = ppOut;
+            QString detectedProfile;
+            const QString busOut = runCommandCancellable(
+                QStringLiteral("busctl"),
+                {QStringLiteral("get-property"),
+                 QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
+                 QStringLiteral("/org/freedesktop/UPower/PowerProfiles"),
+                 QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
+                 QStringLiteral("ActiveProfile")},
+                1500).trimmed();
+            if (busOut.contains(QStringLiteral("\"power-saver\""))) {
+                detectedProfile = QStringLiteral("power-saver");
+            } else if (busOut.contains(QStringLiteral("\"performance\""))) {
+                detectedProfile = QStringLiteral("performance");
+            } else if (busOut.contains(QStringLiteral("\"balanced\""))) {
+                detectedProfile = QStringLiteral("balanced");
+            }
+
+            if (!detectedProfile.isEmpty()) {
+                init.powerProfile = detectedProfile;
             } else {
                 QFile hwProf(QStringLiteral("/var/lib/sourceless/hardware-profile.json"));
                 if (hwProf.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -2379,11 +2393,11 @@ void SystemBackend::setPowerProfile(const QString &profile)
     }
 
     if (!ok) {
-        // Direct Polkit-authorized fallback via powerprofilesctl
+        // Direct Polkit-authorized D-Bus fallback via tuned-ppd / PowerProfiles
         const QString ppRes = runCommand(
             QStringLiteral("sh"),
             {QStringLiteral("-c"),
-             QStringLiteral("powerprofilesctl set %1 2>&1 && echo __OK__").arg(profile)},
+             QStringLiteral("busctl set-property org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile s %1 2>&1 && echo __OK__").arg(profile)},
             3000);
         if (ppRes.contains(QStringLiteral("__OK__"))) {
             ok = true;

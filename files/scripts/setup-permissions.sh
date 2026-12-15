@@ -766,10 +766,53 @@ if [ ! -f /boot/efi/EFI/BOOT/grubx64.efi ] && [ -f /boot/efi/EFI/fedora/grubx64.
 fi
 ls -la /boot/efi/EFI/BOOT/ /boot/efi/EFI/fedora/ || true
 
+# Configure Plymouth bootsplash: replace UEFI OEM/Khadas BGRT background with centered SECU logo
+SECU_PLY_SRC="/usr/share/plymouth/themes/spinner/secu-logo.png"
+if [ -f "$SECU_PLY_SRC" ]; then
+    QT_QPA_PLATFORM=offscreen python3 - "$SECU_PLY_SRC" << 'PYEOF' 2>/dev/null || cp -f "$SECU_PLY_SRC" /usr/share/plymouth/themes/spinner/watermark.png
+import sys
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QImage
+src = sys.argv[1]
+img = QImage(src)
+if not img.isNull():
+    scaled = img.scaled(380, 285, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    scaled.save("/usr/share/plymouth/themes/spinner/watermark.png", "PNG")
+PYEOF
+    cp -f /usr/share/plymouth/themes/spinner/watermark.png /usr/share/plymouth/themes/spinner/bgrt-fallback.png 2>/dev/null || true
+fi
+
 if [ -d /usr/share/plymouth/themes/bgrt ]; then
     cp -f /usr/share/plymouth/themes/spinner/watermark.png /usr/share/plymouth/themes/bgrt/watermark.png 2>/dev/null || true
+    cp -f /usr/share/plymouth/themes/spinner/watermark.png /usr/share/plymouth/themes/bgrt/bgrt-fallback.png 2>/dev/null || true
     cp -f /usr/share/plymouth/themes/spinner/sourceless-logo.png /usr/share/plymouth/themes/bgrt/sourceless-logo.png 2>/dev/null || true
 fi
+
+for ply_file in /usr/share/plymouth/themes/bgrt/bgrt.plymouth /usr/share/plymouth/themes/spinner/spinner.plymouth; do
+    if [ -f "$ply_file" ]; then
+        python3 - "$ply_file" << 'PYEOF' 2>/dev/null || true
+import re, sys
+p = sys.argv[1]
+txt = open(p, "r", encoding="utf-8").read()
+overrides = {
+    "UseFirmwareBackground": "false",
+    "BackgroundStartColor": "0x000000",
+    "BackgroundEndColor": "0x000000",
+    "WatermarkHorizontalAlignment": ".5",
+    "WatermarkVerticalAlignment": ".42",
+    "HorizontalAlignment": ".5",
+    "VerticalAlignment": ".70",
+}
+for k, v in overrides.items():
+    pat = re.compile(rf"(?m)^{re.escape(k)}=.*$")
+    if pat.search(txt):
+        txt = pat.sub(f"{k}={v}", txt)
+    else:
+        txt = txt.replace("[two-step]\n", f"[two-step]\n{k}={v}\n", 1)
+open(p, "w", encoding="utf-8").write(txt)
+PYEOF
+    fi
+done
 
 if command -v dracut >/dev/null 2>&1; then
     mkdir -p /var/tmp /tmp /etc/dracut.conf.d
