@@ -1927,10 +1927,26 @@ ApplicationWindow {
                                     id: scaleCombo
                                     readonly property var scaleValues: [100, 125, 150, 175, 200]
                                     model: ["100% (Recommended)", "125%", "150%", "175%", "200%"]
-                                    currentIndex: {
-                                        if (!backend) return 0
-                                        const idx = scaleValues.indexOf(backend.displayScale)
-                                        return idx >= 0 ? idx : 0
+                                    function nearestScaleIndex(pct) {
+                                        var bestIdx = 0
+                                        var bestDiff = 9999
+                                        for (var i = 0; i < scaleValues.length; i++) {
+                                            var diff = Math.abs(scaleValues[i] - pct)
+                                            if (diff < bestDiff) {
+                                                bestDiff = diff
+                                                bestIdx = i
+                                            }
+                                        }
+                                        return bestIdx
+                                    }
+                                    Component.onCompleted: {
+                                        if (backend) currentIndex = nearestScaleIndex(backend.displayScale)
+                                    }
+                                    Connections {
+                                        target: backend
+                                        function onDisplayChanged() {
+                                            scaleCombo.currentIndex = scaleCombo.nearestScaleIndex(backend.displayScale)
+                                        }
                                     }
                                     onActivated: function(index) {
                                         if (backend && scaleValues[index] !== undefined) {

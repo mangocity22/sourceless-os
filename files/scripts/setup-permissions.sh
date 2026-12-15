@@ -115,7 +115,11 @@ chmod 775 /etc/sourceless 2>/dev/null || true
 
 chmod 755 /usr/bin/sourceless-autoupdate 2>/dev/null || true
 chmod 755 /usr/bin/sourceless-os-updater /usr/bin/sourceless-boot-health /usr/bin/sourceless-hw-manager 2>/dev/null || true
-chmod 644 /etc/modprobe.d/60-sourceless-nvidia-ondemand.conf /etc/sysctl.d/95-sourceless-gaming.conf /etc/udev/rules.d/90-sourceless-hw-watch.rules /etc/flatpak/sourceless-gaming.filter 2>/dev/null || true
+chmod 644 /etc/modprobe.d/60-sourceless-nvidia-ondemand.conf /etc/modprobe.d/zz-sourceless-nvidia-pm.conf /etc/sysctl.d/95-sourceless-gaming.conf /etc/udev/rules.d/90-sourceless-hw-watch.rules /etc/flatpak/sourceless-gaming.filter 2>/dev/null || true
+chmod 644 /etc/pipewire/pipewire.conf.d/99-sourceless-disable-network-audio.conf /etc/wireplumber/wireplumber.conf.d/51-sourceless-soft-mixer.conf 2>/dev/null || true
+# Disable upstream AirPlay (RAOP) LAN audio auto-discovery
+rpm -e --nodeps pipewire-config-raop 2>/dev/null || true
+rm -f /usr/share/pipewire/pipewire.conf.d/*raop*.conf 2>/dev/null || true
 mkdir -p /var/lib/sourceless /etc/environment.d
 chmod 755 /var/lib/sourceless /etc/environment.d 2>/dev/null || true
 date -u +%s > /usr/lib/sourceless-build-epoch

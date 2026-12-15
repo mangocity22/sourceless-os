@@ -14,6 +14,35 @@ DESIGN_V5_MARKER="$STATE_DIR/design-v5.done"
 
 mkdir -p "$STATE_DIR"
 
+# Re-apply persisted display scale on every login so KWin/eGPU connector changes never reset DPI scaling
+DISPLAY_CONF="$HOME/.config/sourceless/display.conf"
+if [[ -f "$DISPLAY_CONF" ]] && command -v kscreen-doctor >/dev/null 2>&1; then
+    SAVED_SCALE="$(grep -m1 '^scale=' "$DISPLAY_CONF" 2>/dev/null | cut -d= -f2 | tr -dc '0-9')"
+    if [[ -n "$SAVED_SCALE" ]] && (( SAVED_SCALE >= 100 && SAVED_SCALE <= 200 )); then
+        (
+            for _i in {1..20}; do
+                JSON_OUT="$(kscreen-doctor -j 2>/dev/null || true)"
+                if [[ -n "$JSON_OUT" ]]; then
+                    OUT_NAME="$(python3 -c 'import json,sys
+try:
+    d=json.loads(sys.argv[1])
+    outs=[o for o in d.get("outputs",[]) if o.get("connected") and o.get("enabled")]
+    outs.sort(key=lambda o: (0 if o.get("primary") else 1, o.get("id", 999)))
+    print(outs[0]["name"] if outs else "")
+except Exception:
+    print("")' "$JSON_OUT" 2>/dev/null || true)"
+                    if [[ -n "$OUT_NAME" ]]; then
+                        SCALE_VAL="$(python3 -c 'print(f"{int(sys.argv[1])/100:g}")' "$SAVED_SCALE" 2>/dev/null || echo "1")"
+                        kscreen-doctor "output.${OUT_NAME}.scale.${SCALE_VAL}" >/dev/null 2>&1 || true
+                        break
+                    fi
+                fi
+                sleep 0.5
+            done
+        ) &
+    fi
+fi
+
 if [[ -f "$MARKER" && -f "$DESIGN_V3_MARKER" && -f "$DESIGN_V4_MARKER" && -f "$DESIGN_V5_MARKER" ]]; then
     exit 0
 fi

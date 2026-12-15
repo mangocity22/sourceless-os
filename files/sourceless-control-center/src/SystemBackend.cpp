@@ -1500,17 +1500,64 @@ void SystemBackend::setColorAccuracy(const QString &mode)
 void SystemBackend::setDisplayScale(int percent)
 {
     const int clamped = qBound(100, percent, 200);
-    if (clamped == m_displayScale) {
-        return;
+    QString targetOutput = m_displayName;
+
+    // Query live active enabled output so connector changes (e.g. eGPU dock) never target a stale name
+    const QString kscreenJson = runCommand(QStringLiteral("kscreen-doctor"), {QStringLiteral("-j")}, 2000);
+    if (!kscreenJson.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(kscreenJson.toUtf8());
+        if (doc.isObject()) {
+            const QJsonArray outputs = doc.object().value(QStringLiteral("outputs")).toArray();
+            QString firstEnabled;
+            for (const QJsonValue &val : outputs) {
+                const QJsonObject outObj = val.toObject();
+                if (outObj.value(QStringLiteral("connected")).toBool() && outObj.value(QStringLiteral("enabled")).toBool()) {
+                    const QString name = outObj.value(QStringLiteral("name")).toString();
+                    if (!name.isEmpty()) {
+                        if (outObj.value(QStringLiteral("primary")).toBool()) {
+                            targetOutput = name;
+                            break;
+                        }
+                        if (firstEnabled.isEmpty()) {
+                            firstEnabled = name;
+                        }
+                    }
+                }
+            }
+            if (!firstEnabled.isEmpty() && targetOutput.isEmpty()) {
+                targetOutput = firstEnabled;
+            }
+        }
     }
+
     m_displayScale = clamped;
+    if (!targetOutput.isEmpty()) {
+        m_displayName = targetOutput;
+    }
+
     const double scaleFactor = m_displayScale / 100.0;
-    if (!m_displayName.isEmpty()) {
+    const QString scaleArg = QString::number(scaleFactor, 'g', 4);
+    if (!targetOutput.isEmpty()) {
         runCommand(QStringLiteral("kscreen-doctor"),
-            {QStringLiteral("output.%1.scale.%2").arg(m_displayName, QString::number(scaleFactor, 'f', 2))}, 2500);
+            {QStringLiteral("output.%1.scale.%2").arg(targetOutput, scaleArg)}, 2500);
+
+        // Persist user scale preference so login startup restores it even if KWin output IDs change
+        const QString confDir = QDir::homePath() + QStringLiteral("/.config/sourceless");
+        QDir().mkpath(confDir);
+        const QString confPath = confDir + QStringLiteral("/display.conf");
+        const QString tmpPath = confPath + QStringLiteral(".tmp");
+        QFile f(tmpPath);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            f.write(QStringLiteral("scale=%1\n").arg(m_displayScale).toUtf8());
+            f.close();
+            QFile::remove(confPath);
+            QFile::rename(tmpPath, confPath);
+        }
+
         notifyStatus(QStringLiteral("Display scale set to %1%").arg(m_displayScale));
     }
     emit displayChanged();
+    QTimer::singleShot(400, this, &SystemBackend::refreshDisplay);
 }
 
 void SystemBackend::setNightLight(bool enabled, int temp)
@@ -2215,9 +2262,22 @@ void SystemBackend::refreshPower()
                 init.batteryState = QStringLiteral("Connected to AC Power");
             }
 
-            const QString ppOut = runCommandCancellable(QStringLiteral("powerprofilesctl"), {QStringLiteral("get")}, 1500);
-            if (!ppOut.isEmpty()) {
-                init.powerProfile = ppOut.trimmed();
+            const QString ppOut = runCommandCancellable(QStringLiteral("powerprofilesctl"), {QStringLiteral("get")}, 1500).trimmed();
+            if (ppOut == QStringLiteral("power-saver") ||
+                ppOut == QStringLiteral("balanced") ||
+                ppOut == QStringLiteral("performance")) {
+                init.powerProfile = ppOut;
+            } else {
+                QFile hwProf(QStringLiteral("/var/lib/sourceless/hardware-profile.json"));
+                if (hwProf.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                    const QJsonDocument doc = QJsonDocument::fromJson(hwProf.readAll());
+                    const QString saved = doc.object().value(QStringLiteral("power_profile")).toString().trimmed();
+                    if (saved == QStringLiteral("power-saver") ||
+                        saved == QStringLiteral("balanced") ||
+                        saved == QStringLiteral("performance")) {
+                        init.powerProfile = saved;
+                    }
+                }
             }
 
             // Read screen auto-lock & lock-on-sleep settings from kscreenlockerrc
@@ -2298,13 +2358,49 @@ void SystemBackend::refreshPower()
 
 void SystemBackend::setPowerProfile(const QString &profile)
 {
-    if (profile.isEmpty()) {
+    if (profile != QStringLiteral("power-saver") &&
+        profile != QStringLiteral("balanced") &&
+        profile != QStringLiteral("performance")) {
         return;
     }
-    m_powerProfile = profile;
-    runCommand(QStringLiteral("powerprofilesctl"), {QStringLiteral("set"), profile}, 2000);
-    notifyStatus(QStringLiteral("Power mode switched to %1").arg(profile));
+
+    const QString out = runCommand(
+        QStringLiteral("sh"),
+        {QStringLiteral("-c"),
+         QStringLiteral("sudo -n /usr/bin/sourceless-hw-manager set-power-profile %1 2>&1").arg(profile)},
+        6000);
+
+    bool ok = false;
+    QString msg;
+    const QJsonDocument doc = QJsonDocument::fromJson(out.toUtf8());
+    if (doc.isObject()) {
+        ok = doc.object().value(QStringLiteral("ok")).toBool(false);
+        msg = doc.object().value(QStringLiteral("message")).toString().trimmed();
+    }
+
+    if (!ok) {
+        // Direct Polkit-authorized fallback via powerprofilesctl
+        const QString ppRes = runCommand(
+            QStringLiteral("sh"),
+            {QStringLiteral("-c"),
+             QStringLiteral("powerprofilesctl set %1 2>&1 && echo __OK__").arg(profile)},
+            3000);
+        if (ppRes.contains(QStringLiteral("__OK__"))) {
+            ok = true;
+            msg = QStringLiteral("Global power mode switched to %1").arg(profile);
+        } else if (msg.isEmpty()) {
+            msg = QStringLiteral("Power mode switch failed: %1").arg(ppRes.isEmpty() ? out.left(140) : ppRes.left(140));
+        }
+    }
+
+    if (ok) {
+        m_powerProfile = profile;
+        notifyStatus(msg.isEmpty() ? QStringLiteral("Global power mode switched to %1").arg(profile) : msg);
+    } else {
+        notifyStatus(msg);
+    }
     emit powerChanged();
+    QTimer::singleShot(350, this, &SystemBackend::refreshPower);
 }
 
 void SystemBackend::setScreenLockMinutes(int minutes)

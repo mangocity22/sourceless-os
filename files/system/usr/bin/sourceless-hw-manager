@@ -372,15 +372,104 @@ def compute_gpu_env(igpus, dgpus, gpu_mode="auto_dgpu", drm_map=None, nvidia_act
 
 def load_hw_config():
     """Load persisted user hardware preferences."""
-    cfg = {"gpu_mode": "auto_dgpu"}
+    cfg = {"gpu_mode": "auto_dgpu", "power_profile": "balanced"}
     try:
         if CONFIG_PATH.is_file():
             loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and loaded.get("gpu_mode") in ("auto_dgpu", "igpu_powersave"):
-                cfg["gpu_mode"] = loaded["gpu_mode"]
+            if isinstance(loaded, dict):
+                if loaded.get("gpu_mode") in ("auto_dgpu", "igpu_powersave"):
+                    cfg["gpu_mode"] = loaded["gpu_mode"]
+                if loaded.get("power_profile") in ("power-saver", "balanced", "performance"):
+                    cfg["power_profile"] = loaded["power_profile"]
     except (OSError, ValueError):
         pass
     return cfg
+
+
+def ensure_power_daemon_running():
+    """Ensure tuned-ppd (Fedora 41+) or power-profiles-daemon is active."""
+    for svc in ("tuned.service", "tuned-ppd.service", "power-profiles-daemon.service"):
+        rc_load, state, _ = run_cmd(["systemctl", "show", "-p", "LoadState", "--value", svc], timeout=3)
+        if rc_load == 0 and state.strip() == "loaded":
+            rc_act, _, _ = run_cmd(["systemctl", "is-active", "--quiet", svc], timeout=3)
+            if rc_act != 0:
+                run_cmd(["systemctl", "start", svc], timeout=6)
+
+
+def apply_power_profile(profile):
+    """Apply a global system power profile across tuned-ppd/powerprofilesctl and kernel CPU controls."""
+    if profile not in ("power-saver", "balanced", "performance"):
+        return {"ok": False, "message": f"Unsupported power profile: {profile}"}
+
+    ensure_power_daemon_running()
+
+    ppd_ok = False
+    ppd_err = ""
+    if shutil.which("powerprofilesctl"):
+        rc, _, err = run_cmd(["powerprofilesctl", "set", profile], timeout=5)
+        if rc == 0:
+            ppd_ok = True
+        else:
+            ppd_err = err or f"exit {rc}"
+
+    # Apply direct kernel CPU/platform power settings so power mode works globally even without ACPI platform_profile
+    acpi_map = {"power-saver": "low-power", "balanced": "balanced", "performance": "performance"}
+    epp_map = {"power-saver": "power", "balanced": "balance_performance", "performance": "performance"}
+    gov_map = {"power-saver": "powersave", "balanced": "powersave", "performance": "performance"}
+
+    kernel_applied = False
+    plat_path = Path("/sys/firmware/acpi/platform_profile")
+    plat_choices = Path("/sys/firmware/acpi/platform_profile_choices")
+    try:
+        if plat_path.is_file():
+            choices = plat_choices.read_text(encoding="utf-8", errors="ignore").split() if plat_choices.is_file() else []
+            target_plat = acpi_map[profile]
+            if not choices or target_plat in choices:
+                plat_path.write_text(target_plat + "\n", encoding="utf-8")
+                kernel_applied = True
+    except OSError:
+        pass
+
+    for cpu_dir in sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq")):
+        gov_file = Path(cpu_dir) / "scaling_governor"
+        avail_gov_file = Path(cpu_dir) / "scaling_available_governors"
+        epp_file = Path(cpu_dir) / "energy_performance_preference"
+        avail_epp_file = Path(cpu_dir) / "energy_performance_available_preferences"
+
+        try:
+            if gov_file.is_file():
+                avail_govs = avail_gov_file.read_text(encoding="utf-8", errors="ignore").split() if avail_gov_file.is_file() else []
+                target_gov = gov_map[profile]
+                if profile == "balanced" and "schedutil" in avail_govs and "powersave" not in avail_govs:
+                    target_gov = "schedutil"
+                if not avail_govs or target_gov in avail_govs:
+                    gov_file.write_text(target_gov + "\n", encoding="utf-8")
+                    kernel_applied = True
+        except OSError:
+            pass
+
+        try:
+            if epp_file.is_file():
+                avail_epps = avail_epp_file.read_text(encoding="utf-8", errors="ignore").split() if avail_epp_file.is_file() else []
+                target_epp = epp_map[profile]
+                if target_epp not in avail_epps and profile == "power-saver" and "balance_power" in avail_epps:
+                    target_epp = "balance_power"
+                if not avail_epps or target_epp in avail_epps:
+                    epp_file.write_text(target_epp + "\n", encoding="utf-8")
+                    kernel_applied = True
+        except OSError:
+            pass
+
+    if not ppd_ok and not kernel_applied:
+        return {"ok": False, "profile": profile, "message": f"Failed to switch power profile ({ppd_err or 'no backend available'})"}
+
+    return {
+        "ok": True,
+        "profile": profile,
+        "ppd_ok": ppd_ok,
+        "kernel_applied": kernel_applied,
+        "message": f"Global power mode set to {profile}",
+    }
 
 
 def save_hw_config(cfg):
@@ -682,33 +771,59 @@ def ensure_flatpak_gaming_remote():
         )
 
 
+def ensure_steam_flatpak_overrides():
+    """Apply non-intrusive system Flatpak overrides so Steam launches fast on NVIDIA/Wayland."""
+    if not shutil.which("flatpak"):
+        return
+    run_cmd(
+        [
+            "flatpak", "override", "--system",
+            "--env=__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1",
+            "com.valvesoftware.Steam",
+        ],
+        timeout=5,
+    )
+
+
 def trigger_flatpak_gl_sync_async():
-    """Sync Flatpak NVIDIA GL runtime in background once per boot when NVIDIA activates."""
+    """Sync Flatpak NVIDIA GL runtime sequentially in background once network is reachable."""
     marker = Path("/run/sourceless-flatpak-nv-synced")
-    if marker.exists() or not shutil.which("flatpak"):
+    lock_marker = Path("/run/sourceless-flatpak-nv-syncing")
+    if marker.exists() or lock_marker.exists() or not shutil.which("flatpak"):
         return
     try:
-        marker.write_text("1\n", encoding="utf-8")
-        subprocess.Popen(
-            ["flatpak", "update", "--system", "-y", "--noninteractive", "--appstream"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
+        lock_marker.write_text("1\n", encoding="utf-8")
+        worker = (
+            "for i in $(seq 1 15); do "
+            "  curl -fsSI --connect-timeout 2 --max-time 3 https://dl.flathub.org/repo/summary >/dev/null 2>&1 && break; "
+            "  sleep 2; "
+            "done; "
+            "if curl -fsSI --connect-timeout 2 --max-time 4 https://dl.flathub.org/repo/summary >/dev/null 2>&1; then "
+            "  flatpak update --system -y --noninteractive --appstream >/dev/null 2>&1; "
+            "  flatpak update --system -y --noninteractive >/dev/null 2>&1 && touch /run/sourceless-flatpak-nv-synced; "
+            "fi; "
+            "rm -f /run/sourceless-flatpak-nv-syncing"
         )
         subprocess.Popen(
-            ["flatpak", "update", "--system", "-y", "--noninteractive"],
+            ["/usr/bin/bash", "-c", worker],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
     except OSError:
-        pass
+        try:
+            lock_marker.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def build_and_apply_profile(is_boot=False, notify_on_change=False):
     """Run full hardware probe, conditional NVIDIA loading, GPU routing, and profile save."""
     cfg = load_hw_config()
     gpu_mode = cfg.get("gpu_mode", "auto_dgpu")
+    power_profile = cfg.get("power_profile", "balanced")
+    if is_boot:
+        apply_power_profile(power_profile)
     prev_profile = {}
     try:
         if PROFILE_PATH.is_file():
@@ -823,6 +938,7 @@ def build_and_apply_profile(is_boot=False, notify_on_change=False):
         "status": status,
         "headline": headline,
         "gpu_mode": gpu_mode,
+        "power_profile": power_profile,
         "gpu_routing": routing_label,
         "primary_gpu": primary_gpu_name,
         "active_gpu_driver": active_driver,
@@ -1017,12 +1133,14 @@ def main():
 
     if cmd == "boot":
         ensure_flatpak_gaming_remote()
+        ensure_steam_flatpak_overrides()
         profile = build_and_apply_profile(is_boot=True, notify_on_change=False)
         print(f"[SourceLess HW] Boot probe complete: {profile['headline']} ({profile['active_gpu_driver']})")
         return 0
 
     if cmd == "probe":
         ensure_flatpak_gaming_remote()
+        ensure_steam_flatpak_overrides()
         profile = build_and_apply_profile(is_boot=False, notify_on_change=True)
         print(json.dumps(profile, indent=2))
         return 0
@@ -1052,6 +1170,19 @@ def main():
         profile = build_and_apply_profile(is_boot=False, notify_on_change=False)
         print(json.dumps({"ok": True, "gpu_mode": args[1], "gpu_routing": profile["gpu_routing"]}))
         return 0
+
+    if cmd == "set-power-profile":
+        if len(args) < 2 or args[1] not in ("power-saver", "balanced", "performance"):
+            print(json.dumps({"ok": False, "message": "Usage: sourceless-hw-manager set-power-profile <power-saver|balanced|performance>"}))
+            return 2
+        res = apply_power_profile(args[1])
+        if res.get("ok"):
+            cfg = load_hw_config()
+            cfg["power_profile"] = args[1]
+            save_hw_config(cfg)
+            build_and_apply_profile(is_boot=False, notify_on_change=False)
+        print(json.dumps(res))
+        return 0 if res.get("ok") else 1
 
     if cmd == "safe-eject-egpu":
         force = "--force" in args[1:]

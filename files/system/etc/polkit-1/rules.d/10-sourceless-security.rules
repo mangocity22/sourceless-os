@@ -43,3 +43,15 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
 });
+
+// Allow active local desktop users to switch global system power profiles (Power Saver / Balanced / Performance)
+polkit.addRule(function(action, subject) {
+    if ((action.id === "org.freedesktop.UPower.PowerProfiles.switch-profile" ||
+         action.id === "org.freedesktop.UPower.PowerProfiles.hold-profile" ||
+         action.id === "net.hadess.PowerProfiles.switch-profile" ||
+         action.id === "net.hadess.PowerProfiles.hold-profile" ||
+         action.id === "com.redhat.tuned.switch_profile") &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});
