@@ -306,13 +306,13 @@ def cmd_rollback_snapshot():
     etc_src = f"{snap_path}/etc/"
 
     rc_usr, _, err_usr = run_cmd(
-        ["rsync", "-aHAX", "--numeric-ids", "--delete", usr_src, "/usr/"],
+        ["rsync", "-aHAcX", "--numeric-ids", "--delete", usr_src, "/usr/"],
         timeout=300,
     )
     if rc_usr != 0:
         emit({"ok": False, "error": f"Failed restoring /usr from {snap_path.name}: {err_usr}"}, exit_code=1)
 
-    etc_cmd = ["rsync", "-aHAX", "--numeric-ids", "--delete"]
+    etc_cmd = ["rsync", "-aHAcX", "--numeric-ids", "--delete"]
     for pattern in ETC_ROLLBACK_EXCLUDES:
         etc_cmd.append(f"--exclude={pattern}")
     etc_cmd.extend([etc_src, "/etc/"])
@@ -320,6 +320,8 @@ def cmd_rollback_snapshot():
     rc_etc, _, err_etc = run_cmd(etc_cmd, timeout=180)
     if rc_etc != 0:
         emit({"ok": False, "error": f"Restored /usr, but /etc rollback failed: {err_etc}"}, exit_code=1)
+
+    run_cmd(["ldconfig"], timeout=30)
 
     try:
         PENDING_VERIFY_PATH.unlink(missing_ok=True)

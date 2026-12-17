@@ -573,7 +573,9 @@ cmd_apply_on_shutdown() {
     [ -f "${src_root}/usr/lib/sourceless-version" ] && expected_ver="$(tr -d '\r\n' < "${src_root}/usr/lib/sourceless-version" 2>/dev/null || true)"
 
     local usr_rc=0
-    rsync -aHA --delete "${src_root}/usr/" /usr/ || usr_rc=$?
+    # Use --checksum (-c) because OCI/OSTree images normalize mtime to epoch 0 (1969-12-31),
+    # so same-size updated .so plugins (e.g. Qt 6.11 -> 6.12) would otherwise be skipped.
+    rsync -aHAc --delete "${src_root}/usr/" /usr/ || usr_rc=$?
     if [ "$usr_rc" -ne 0 ] && [ "$usr_rc" -ne 23 ] && [ "$usr_rc" -ne 24 ]; then
         exit "$usr_rc"
     fi
@@ -583,7 +585,7 @@ cmd_apply_on_shutdown() {
     fi
     command -v plymouth >/dev/null 2>&1 && plymouth system-update --progress=65 2>/dev/null || true
 
-    rsync -aHA \
+    rsync -aHAc \
         --exclude='/passwd*' \
         --exclude='/shadow*' \
         --exclude='/group*' \
@@ -608,6 +610,8 @@ cmd_apply_on_shutdown() {
         --exclude='/sudoers.d/99-liveuser' \
         --exclude='/ssh/ssh_host_*' \
         "${src_root}/etc/" /etc/ || true
+
+    command -v ldconfig >/dev/null 2>&1 && ldconfig 2>/dev/null || true
 
     command -v plymouth >/dev/null 2>&1 && plymouth system-update --progress=80 2>/dev/null || true
 

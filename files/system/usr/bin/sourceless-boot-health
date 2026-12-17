@@ -117,13 +117,13 @@ fi
 
 [ -x /usr/bin/rsync ] || exit 1
 usr_rc=0
-rsync -aHA --delete "${SNAP_PATH}/usr/" /usr/ || usr_rc=$?
+rsync -aHAc --delete "${SNAP_PATH}/usr/" /usr/ || usr_rc=$?
 if [ "$usr_rc" -ne 0 ] && [ "$usr_rc" -ne 23 ] && [ "$usr_rc" -ne 24 ]; then
     log_msg "ERROR: rsync rollback of /usr failed with code ${usr_rc}"
     exit "$usr_rc"
 fi
 
-rsync -aHA \
+rsync -aHAc \
     --exclude='/passwd*' \
     --exclude='/shadow*' \
     --exclude='/group*' \
@@ -147,6 +147,8 @@ rsync -aHA \
     --exclude='/sudoers.d/99-liveuser' \
     --exclude='/ssh/ssh_host_*' \
     "${SNAP_PATH}/etc/" /etc/ || true
+
+command -v ldconfig >/dev/null 2>&1 && ldconfig 2>/dev/null || true
 
 for kver_dir in /usr/lib/modules/*; do
     [ -d "$kver_dir" ] && [ -f "$kver_dir/vmlinuz" ] || continue
